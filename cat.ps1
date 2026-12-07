@@ -1,0 +1,1332 @@
+﻿# Meo khinh doi - desktop pet overlay cho Windows (PowerShell + WinForms + System.Drawing)
+#
+#   cat.bat                    chay that (double-click)
+#   cat.bat --demo             hanh vi va thoai chay nhanh
+#   cat.bat --png out.png      ve cac tu the ra anh roi thoat
+#
+# File nay PHAI luu UTF-8 co BOM (de PowerShell 5.1 doc dung tieng Viet).
+# Phan ve meo (GDI+) va goi Win32 viet bang C# nho trong Add-Type cho nhe CPU;
+# may trang thai, thoai, chuot viet bang PowerShell.
+# CHUA KIEM CHUNG tren Windows that - xem README.
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Net.Http
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+
+$csharp = @'
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+
+// ---------------------------------------------------------------- cua so overlay
+public class CatForm : Form
+{
+    const int WS_EX_TOPMOST = 0x8, WS_EX_TOOLWINDOW = 0x80, WS_EX_LAYERED = 0x80000, WS_EX_NOACTIVATE = 0x08000000;
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            // layered (anh theo tung pixel) + khong hien alt-tab + khong cuop focus
+            cp.ExStyle |= WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+            return cp;
+        }
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0021) { m.Result = (IntPtr)3; return; }   // WM_MOUSEACTIVATE -> MA_NOACTIVATE
+        base.WndProc(ref m);
+    }
+}
+
+public class WinInfo
+{
+    public long Id; public int Left, Top, Width, Height; public string Title;
+}
+
+public static class Native
+{
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct SIZE { public int cx, cy; }
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    struct BLENDFUNCTION { public byte BlendOp, BlendFlags, SourceConstantAlpha, AlphaFormat; }
+    delegate bool EnumProc(IntPtr h, IntPtr lp);
+
+    [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+    [DllImport("user32.dll")]
+    static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize,
+        IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int idx);
+    [DllImport("user32.dll")] static extern int SetWindowLong(IntPtr h, int idx, int v);
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr lp);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder sb, int n);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder sb, int n);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int v, int size);
+
+    public static void DpiAware() { try { SetProcessDPIAware(); } catch (Exception) { } }
+
+    // Dat anh (32bpp ARGB) len cua so layered va dich cua so toi (x, y) trong 1 lan goi.
+    public static void Present(IntPtr hwnd, Bitmap bmp, int x, int y)
+    {
+        IntPtr screenDc = GetDC(IntPtr.Zero);
+        IntPtr memDc = CreateCompatibleDC(screenDc);
+        IntPtr hBmp = IntPtr.Zero, old = IntPtr.Zero;
+        try
+        {
+            hBmp = bmp.GetHbitmap(Color.FromArgb(0));
+            old = SelectObject(memDc, hBmp);
+            SIZE size = new SIZE(); size.cx = bmp.Width; size.cy = bmp.Height;
+            POINT src = new POINT();
+            POINT dst = new POINT(); dst.X = x; dst.Y = y;
+            BLENDFUNCTION bf = new BLENDFUNCTION();
+            bf.BlendOp = 0; bf.BlendFlags = 0; bf.SourceConstantAlpha = 255; bf.AlphaFormat = 1; // AC_SRC_OVER, AC_SRC_ALPHA
+            UpdateLayeredWindow(hwnd, screenDc, ref dst, ref size, memDc, ref src, 0, ref bf, 2); // ULW_ALPHA
+        }
+        finally
+        {
+            if (old != IntPtr.Zero) SelectObject(memDc, old);
+            if (hBmp != IntPtr.Zero) DeleteObject(hBmp);
+            DeleteDC(memDc);
+            ReleaseDC(IntPtr.Zero, screenDc);
+        }
+    }
+
+    // Click-through: bat/tat WS_EX_TRANSPARENT (chuot xuyen xuong cua so ben duoi).
+    public static void SetClickThrough(IntPtr hwnd, bool on)
+    {
+        int ex = GetWindowLong(hwnd, -20);
+        int want = on ? (ex | 0x20) : (ex & ~0x20);
+        if (want != ex) SetWindowLong(hwnd, -20, want);
+    }
+
+    public static void KeepOnTop(IntPtr hwnd)
+    {
+        // HWND_TOPMOST = -1; SWP_NOSIZE|NOMOVE|NOACTIVATE
+        SetWindowPos(hwnd, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+    }
+
+    static string TextOf(IntPtr h)
+    {
+        StringBuilder sb = new StringBuilder(256);
+        GetWindowText(h, sb, 256);
+        return sb.ToString();
+    }
+
+    public static string ForegroundTitle(IntPtr self)
+    {
+        IntPtr h = GetForegroundWindow();
+        if (h == IntPtr.Zero || h == self) return "";
+        return TextOf(h);
+    }
+
+    // Liet ke cua so thuong dang hien (de meo nhay len mep tren). Tra ve vi tri khung nhin thay duoc.
+    public static List<WinInfo> GetWindows(IntPtr self)
+    {
+        List<WinInfo> list = new List<WinInfo>();
+        EnumWindows(delegate (IntPtr h, IntPtr lp)
+        {
+            if (h == self || !IsWindowVisible(h) || IsIconic(h)) return true;
+            if (GetWindow(h, 4) != IntPtr.Zero) return true;                       // GW_OWNER: bo cua so con/dialog
+            if ((GetWindowLong(h, -20) & 0x80) != 0) return true;                  // WS_EX_TOOLWINDOW
+            int cloaked = 0;
+            if (DwmGetWindowAttribute(h, 14, out cloaked, 4) == 0 && cloaked != 0) return true; // UWP an
+            string title = TextOf(h);
+            if (title.Length == 0) return true;
+            StringBuilder cn = new StringBuilder(64);
+            GetClassName(h, cn, 64);
+            string cls = cn.ToString();
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return true;
+            RECT r;
+            // DWMWA_EXTENDED_FRAME_BOUNDS = 9 (khong tinh vien bong do), loi thi dung GetWindowRect
+            if (DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(RECT))) != 0) GetWindowRect(h, out r);
+            WinInfo w = new WinInfo();
+            w.Id = h.ToInt64(); w.Left = r.Left; w.Top = r.Top;
+            w.Width = r.Right - r.Left; w.Height = r.Bottom - r.Top; w.Title = title;
+            if (w.Width >= 200 && w.Height >= 100) list.Add(w);
+            return true;
+        }, IntPtr.Zero);
+        return list;
+    }
+}
+
+// ---------------------------------------------------------------- mau long
+public class Patch
+{
+    public Color C; public float X, Y, R;
+    public Patch(Color c, float x, float y, float r) { C = c; X = x; Y = y; R = r; }
+}
+
+public class Pal
+{
+    public string Name;
+    public bool Black;
+    public Color Fur, Shade, Belly, Line, Inner, Leg, Tail, Eye, Stripe, Iris;   // Color.Empty = khong co
+    public Patch[] Body, Head;
+}
+
+// ---------------------------------------------------------------- ve meo (port tu ban cairo cua Linux)
+public static class Art
+{
+    public const int WinW = 320, WinH = 240, FeetPad = 6;
+    static readonly float PI = (float)Math.PI;
+    const float HeadK = 1.2f;                // dau to hon than -> dang chibi
+    public static Pal[] Pals;
+    static Font bubbleFont = new Font("Segoe UI", 14.5f, FontStyle.Regular, GraphicsUnit.Pixel);
+    static Bitmap measureBmp = new Bitmap(1, 1);
+    static Graphics measureG = Graphics.FromImage(measureBmp);
+
+    static Color Hx(string s) { return ColorTranslator.FromHtml(s); }
+
+    static Art()
+    {
+        Color orange = Hx("#f0953a"), blk = Hx("#34302f");
+        Pal cam = new Pal(); cam.Name = "Cam";
+        cam.Fur = Hx("#f6a850"); cam.Shade = Hx("#dc8630"); cam.Belly = Hx("#ffe6c4"); cam.Line = Hx("#6e3b18");
+        cam.Inner = Hx("#ff9fb2"); cam.Leg = cam.Fur; cam.Tail = cam.Fur; cam.Stripe = cam.Shade; cam.Eye = Hx("#8fc43c");
+        Pal den = new Pal(); den.Name = "Den"; den.Black = true;
+        den.Fur = Hx("#3a3a44"); den.Shade = Hx("#2a2a32"); den.Belly = Hx("#50505c"); den.Line = Hx("#15151a");
+        den.Inner = Hx("#d98aa0"); den.Leg = den.Fur; den.Tail = den.Fur; den.Stripe = Color.Empty;
+        den.Eye = Hx("#ffc928");
+        Pal xam = new Pal(); xam.Name = "Xam";
+        xam.Fur = Hx("#a3acb6"); xam.Shade = Hx("#818a95"); xam.Belly = Hx("#dde3e8"); xam.Line = Hx("#40474f");
+        xam.Inner = Hx("#f2a6b6"); xam.Leg = xam.Fur; xam.Tail = xam.Fur; xam.Stripe = xam.Shade; xam.Eye = Hx("#5fb4e0");
+        Pal tam = new Pal(); tam.Name = "Tam the";
+        tam.Fur = Hx("#fbf6ee"); tam.Shade = Hx("#e5dccf"); tam.Belly = Hx("#fffaf3"); tam.Line = Hx("#5c3d24");
+        tam.Inner = Hx("#ffa5b5"); tam.Leg = tam.Fur; tam.Tail = orange; tam.Stripe = Color.Empty; tam.Eye = Hx("#d9a020");
+        tam.Body = new Patch[] { new Patch(orange, .25f, .30f, .30f), new Patch(blk, .80f, .25f, .26f), new Patch(orange, .60f, .95f, .22f) };
+        tam.Head = new Patch[] { new Patch(blk, .08f, .12f, .34f), new Patch(orange, .95f, .20f, .30f) };
+        Pals = new Pal[] { cam, den, xam, tam };
+    }
+
+    // ---- tien ich ve
+    static PointF P(float x, float y) { return new PointF(x, y); }
+    static GraphicsPath Ell(float x, float y, float rx, float ry)
+    {
+        GraphicsPath p = new GraphicsPath();
+        p.AddEllipse(x - rx, y - ry, rx * 2, ry * 2);
+        return p;
+    }
+    static GraphicsPath Poly(params PointF[] pts)
+    {
+        GraphicsPath p = new GraphicsPath();
+        p.AddPolygon(pts);
+        return p;
+    }
+    static Color A(Color c, double a) { return Color.FromArgb((int)(a * 255), c.R, c.G, c.B); }
+    static void Fill(Graphics g, Color c, GraphicsPath p)
+    {
+        using (SolidBrush b = new SolidBrush(c)) g.FillPath(b, p);
+    }
+    static Pen MakePen(Color c, float w)
+    {
+        Pen pen = new Pen(c, w);
+        pen.LineJoin = LineJoin.Round; pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round;
+        return pen;
+    }
+    static void Stroke(Graphics g, Color c, float w, GraphicsPath p)
+    {
+        using (Pen pen = MakePen(c, w)) g.DrawPath(pen, p);
+    }
+    static void Line(Graphics g, Color c, float w, float x1, float y1, float x2, float y2)
+    {
+        using (Pen pen = MakePen(c, w)) g.DrawLine(pen, x1, y1, x2, y2);
+    }
+    static void Arc(Graphics g, Color c, float w, float cx, float cy, float r, double a1, double a2)
+    {
+        using (Pen pen = MakePen(c, w))
+            g.DrawArc(pen, cx - r, cy - r, r * 2, r * 2, (float)(a1 * 180 / Math.PI), (float)((a2 - a1) * 180 / Math.PI));
+    }
+    static Color PawColor(Pal pal) { return pal.Black ? pal.Fur : pal.Belly; }
+
+    // To long (mang mau cho tam the + do bong gradient) roi vien
+    static void Shape(Graphics g, Pal pal, GraphicsPath p, Patch[] patches, Color fill, float lw)
+    {
+        Fill(g, fill.IsEmpty ? pal.Fur : fill, p);
+        if (fill.IsEmpty)
+        {
+            RectangleF b = p.GetBounds();
+            GraphicsState st = g.Save();
+            g.SetClip(p, CombineMode.Intersect);
+            if (patches != null)
+                foreach (Patch pt in patches)
+                    using (GraphicsPath e = Ell(b.X + pt.X * b.Width, b.Y + pt.Y * b.Height, pt.R * b.Width, pt.R * b.Height))
+                        Fill(g, pt.C, e);
+            // bong: sang o tren, toi dan xuong duoi -> co khoi
+            if (b.Height > 1 && b.Width > 1)
+                using (LinearGradientBrush gb = new LinearGradientBrush(b, Color.White, Color.Black, LinearGradientMode.Vertical))
+                {
+                    ColorBlend cb = new ColorBlend(3);
+                    cb.Colors = new Color[] { A(Color.White, 0.20), A(Color.White, 0.0), A(pal.Shade, 0.55) };
+                    cb.Positions = new float[] { 0f, 0.45f, 1f };
+                    gb.InterpolationColors = cb;
+                    g.FillRectangle(gb, b);
+                }
+            g.Restore(st);
+        }
+        Stroke(g, pal.Line, lw, p);
+    }
+    static void Shape(Graphics g, Pal pal, GraphicsPath p, Patch[] patches)
+    {
+        Shape(g, pal, p, patches, Color.Empty, 2.4f);
+    }
+
+    // Duoi / chan: net day bo tron co vien
+    static void Tube(Graphics g, Pal pal, GraphicsPath p, float w, Color fill)
+    {
+        Stroke(g, pal.Line, w + 4.6f, p);
+        Stroke(g, fill, w, p);
+    }
+    static GraphicsPath Seg(float x1, float y1, float x2, float y2)
+    {
+        GraphicsPath p = new GraphicsPath();
+        p.AddLine(x1, y1, x2, y2);
+        return p;
+    }
+    static GraphicsPath Bez(float x1, float y1, float c1x, float c1y, float c2x, float c2y, float x2, float y2)
+    {
+        GraphicsPath p = new GraphicsPath();
+        p.AddBezier(x1, y1, c1x, c1y, c2x, c2y, x2, y2);
+        return p;
+    }
+    static GraphicsPath Heart(float x, float y, float s)
+    {
+        GraphicsPath p = new GraphicsPath();
+        p.AddBezier(x, y + s, x - 1.3f * s, y - 0.1f * s, x - 0.6f * s, y - 0.95f * s, x, y - 0.35f * s);
+        p.AddBezier(x, y - 0.35f * s, x + 0.6f * s, y - 0.95f * s, x + 1.3f * s, y - 0.1f * s, x, y + s);
+        p.CloseFigure();
+        return p;
+    }
+
+    // ---- mat
+    static Color Mul(Color c, double f)
+    {
+        return Color.FromArgb(c.A, (int)Math.Min(255, c.R * f), (int)Math.Min(255, c.G * f), (int)Math.Min(255, c.B * f));
+    }
+    static Color Lift(Color c, int d)
+    {
+        return Color.FromArgb(c.A, Math.Min(255, c.R + d), Math.Min(255, c.G + d), Math.Min(255, c.B + d));
+    }
+
+    static void Eye(Graphics g, Pal pal, float ex, float ey, int side, string kind, float lx, float ly)
+    {
+        if (kind == "closed") { Arc(g, pal.Line, 2.2f, ex, ey - 2, 4.6f, 0.2 * Math.PI, 0.8 * Math.PI); return; }
+        if (kind == "happy") { Arc(g, pal.Line, 2.4f, ex, ey + 3, 4.8f, Math.PI * 1.1, Math.PI * 1.9); return; }
+        if (kind == "yawn")
+        {
+            using (Pen pen = MakePen(pal.Line, 2.2f))
+                g.DrawLines(pen, new PointF[] { P(ex + side * 3.5f, ey - 3.5f), P(ex - side * 3f, ey), P(ex + side * 3.5f, ey + 3.5f) });
+            return;
+        }
+        bool big = kind == "shock";
+        float rx = big ? 7.6f : 7.0f, ry = big ? 8.8f : 8.0f;
+        float cx = ex + lx * 1.6f, cy = ey + ly * 1.3f;
+        // trong trang mo + mong mat mau + con ngươi khe doc
+        using (GraphicsPath w = Ell(ex, ey, rx + 1.2f, ry + 1.2f)) Fill(g, Color.FromArgb(247, 245, 230), w);
+        using (GraphicsPath ir = Ell(cx, cy, rx, ry))
+        using (LinearGradientBrush ib = new LinearGradientBrush(new RectangleF(cx - rx, cy - ry, rx * 2, ry * 2),
+            Lift(pal.Eye, 64), Mul(pal.Eye, 0.72), LinearGradientMode.Vertical))
+            g.FillPath(ib, ir);
+        using (GraphicsPath pu = Ell(cx, cy + 0.6f, big ? 3.0f : 4.6f, ry - 1.6f)) Fill(g, Color.FromArgb(18, 15, 20), pu);   // nguoi tron bu -> mat uot, hien
+        using (GraphicsPath ol = Ell(ex, ey, rx + 1.2f, ry + 1.2f)) Stroke(g, pal.Line, 1.2f, ol);
+        using (GraphicsPath h1 = Ell(cx - 2.4f, cy - 3.2f, 2.9f, 2.9f)) Fill(g, Color.FromArgb(255, 255, 255, 255), h1);   // diem sang lon
+        using (GraphicsPath h2 = Ell(cx + 2.6f, cy + 3.0f, 1.5f, 1.5f)) Fill(g, Color.FromArgb(255, 255, 255, 255), h2);   // diem sang nho
+    }
+
+    static void Face(Graphics g, Pal pal, float cx, float cy, string mood, float lx, float ly, float spread, float openness, bool tongue)
+    {
+        Face(g, pal, cx, cy, mood, lx, ly, spread, openness, tongue, false);
+    }
+
+    // profile = mat nhin ngang: chi ve ma + rau o phia gan, ma xa bi dau che
+    static void Face(Graphics g, Pal pal, float cx, float cy, string mood, float lx, float ly, float spread, float openness, bool tongue, bool profile)
+    {
+        string kind = "normal";
+        if (mood == "blink" || mood == "sleep" || mood == "lick") kind = "closed";
+        else if (mood == "happy" || mood == "yawn" || mood == "shock" || mood == "grumpy") kind = mood;
+        if (mood == "happy" || mood == "lick" || mood == "normal" || mood == "blink")   // ma hong
+            for (int s = -1; s <= 1; s += 2)
+            {
+                if (profile && s < 0) continue;
+                using (GraphicsPath e = Ell(cx + s * (spread + (profile ? -3.5f : 6f)), cy + 8, profile ? 5.6f : 6.2f, 3.6f))
+                    Fill(g, Color.FromArgb(128, 255, 107, 140), e);
+            }
+        for (int s = -1; s <= 1; s += 2) Eye(g, pal, cx + s * spread, cy, s, kind, lx, ly);
+        // mom: hai mui rau sang mau
+        float[] dxs = { 2.5f, 5.5f, 3.5f }, dys = { 11f, 12.5f, 14.2f };
+        for (int s = -1; s <= 1; s += 2)
+        {
+            using (GraphicsPath m = Ell(cx + s * 4.8f, cy + 12, 6.2f, 4.6f)) Fill(g, A(pal.Belly, 0.95), m);
+            using (SolidBrush db = new SolidBrush(A(pal.Line, 0.35)))
+                for (int i = 0; i < 3; i++) g.FillEllipse(db, cx + s * dxs[i] * 1.2f - 0.6f, cy + dys[i] - 0.6f, 1.2f, 1.2f);
+        }
+        // rau
+        using (Pen wp = new Pen(A(pal.Line, 0.4), 0.9f))
+            for (int s = profile ? 1 : -1; s <= 1; s += 2)
+                for (int k = -1; k <= 1; k += 2)
+                    g.DrawLine(wp, cx + s * (spread + 7), cy + 10 + k * 2f, cx + s * (spread + (profile ? 14f : 19f)), cy + 8 + k * 5f);
+        // mui
+        using (GraphicsPath n = Poly(P(cx - 3.4f, cy + 7), P(cx + 3.4f, cy + 7), P(cx, cy + 10.6f)))
+        {
+            Fill(g, pal.Inner, n);
+            Stroke(g, pal.Line, 1.1f, n);
+        }
+        // mieng
+        if (mood == "yawn" && openness > 0.05f)
+        {
+            using (GraphicsPath m = Ell(cx, cy + 15, 6.5f, 2 + 8.5f * openness)) Fill(g, Color.FromArgb(122, 33, 48), m);
+            using (GraphicsPath t = Ell(cx, cy + 15 + 5.5f * openness, 4.2f, 2.6f * openness + 0.1f)) Fill(g, Color.FromArgb(255, 143, 163), t);
+        }
+        else if (mood == "shock")
+        {
+            using (GraphicsPath m = Ell(cx, cy + 14.5f, 2.6f, 3.2f)) Fill(g, Color.FromArgb(122, 33, 48), m);
+        }
+        else if (mood == "grumpy")
+        {
+            Line(g, pal.Line, 1.7f, cx - 5, cy + 15.5f, cx + 4, cy + 15.5f);
+        }
+        else
+        {
+            Line(g, pal.Line, 1.7f, cx, cy + 10.6f, cx, cy + 12.4f);
+            Arc(g, pal.Line, 1.7f, cx - 2.8f, cy + 12.2f, 2.8f, 0.08 * Math.PI, 0.92 * Math.PI);   // mieng chu w be xiu
+            Arc(g, pal.Line, 1.7f, cx + 2.8f, cy + 12.2f, 2.8f, 0.08 * Math.PI, 0.92 * Math.PI);
+            if (tongue)
+                using (GraphicsPath t = Ell(cx + 2, cy + 17, 2.6f, 3.2f)) Fill(g, Color.FromArgb(255, 143, 163), t);
+        }
+    }
+
+    // Tuft long hai ben ma (ve truoc dau de dau che phan goc)
+    static void CheekTufts(Graphics g, Pal pal, float hx, float hy, float rx, float ry)
+    {
+        for (int s = -1; s <= 1; s += 2)
+            using (GraphicsPath p = Poly(P(hx + s * (rx - 6), hy + ry * .15f), P(hx + s * (rx + 2.5f), hy + ry * .38f),
+                P(hx + s * (rx - 1), hy + ry * .52f), P(hx + s * (rx + 3), hy + ry * .70f),
+                P(hx + s * (rx - 5), hy + ry * .78f), P(hx + s * (rx - 12), hy + ry * .5f)))
+                Shape(g, pal, p, null, pal.Fur, 2.0f);
+    }
+
+    static void Ears(Graphics g, Pal pal, float hx, float hy, float sx, float tilt)
+    {
+        for (int s = -1; s <= 1; s += 2)
+        {
+            using (GraphicsPath o = new GraphicsPath())
+            {
+                o.AddBezier(P(hx + s * 27 * sx, hy - 2), P(hx + s * 31 * sx, hy - 14), P(hx + s * 30 * sx, hy - 28 + tilt * s),
+                    P(hx + s * 23 * sx, hy - 29 + tilt * s));
+                o.AddBezier(P(hx + s * 23 * sx, hy - 29 + tilt * s), P(hx + s * 16 * sx, hy - 30 + tilt * s), P(hx + s * 9 * sx, hy - 22),
+                    P(hx + s * 4 * sx, hy - 16));
+                o.CloseFigure();
+                Shape(g, pal, o, null, pal.Fur, 2.4f);
+            }
+            using (GraphicsPath i = new GraphicsPath())
+            {
+                i.AddBezier(P(hx + s * 23 * sx, hy - 8), P(hx + s * 26 * sx, hy - 15), P(hx + s * 25 * sx, hy - 23 + tilt * s),
+                    P(hx + s * 21 * sx, hy - 24 + tilt * s));
+                i.AddBezier(P(hx + s * 21 * sx, hy - 24 + tilt * s), P(hx + s * 17 * sx, hy - 25 + tilt * s), P(hx + s * 12 * sx, hy - 20),
+                    P(hx + s * 9 * sx, hy - 15));
+                i.CloseFigure();
+                Fill(g, pal.Inner, i);
+            }
+        }
+    }
+
+    static void ForeheadStripes(Graphics g, Pal pal, float hx, float hy)
+    {
+        if (pal.Stripe.IsEmpty) return;
+        foreach (int dx in new int[] { -6, 0, 6 })
+            Line(g, pal.Stripe, 2.4f, hx + dx, hy - 21, hx + dx * 0.8f, hy - 13 - (dx == 0 ? 3 : 0));
+    }
+
+    static void Paw(Graphics g, Pal pal, float x, float y, float rx, float ry)
+    {
+        using (GraphicsPath e = Ell(x, y, rx, ry))
+        {
+            Fill(g, PawColor(pal), e);
+            Stroke(g, pal.Line, 1.8f, e);
+        }
+    }
+
+    // Phong to cum dau quanh cam (cx, cy+chin): dau no len tren/ngang, cam giu nguyen. Goi Restore sau khi ve xong.
+    static GraphicsState HeadBegin(Graphics g, float cx, float cy, float chin)
+    {
+        GraphicsState st = g.Save();
+        g.TranslateTransform(cx, cy + chin);
+        g.ScaleTransform(HeadK, HeadK);
+        g.TranslateTransform(-cx, -(cy + chin));
+        return st;
+    }
+
+    // ---- cac tu the
+    static void DrawSide(Graphics g, Pal pal, double t, string pose, float lx, float ly)
+    {
+        bool walking = pose == "walk", startle = pose == "startle";
+        double ph = t * 9.0;
+        float bob = walking ? (float)(Math.Abs(Math.Sin(ph)) * 3.4) : 0f;                 // nhun nhay tung tang
+        float step2 = walking ? (float)Math.Sin(ph * 2) : 0f;
+        float sway = (float)(Math.Sin(t * (walking ? 6.0 : 3.2)) * (walking ? 13 : 9));   // duoi ngoe nguay
+        float by = startle ? -44f : -35f - bob;
+        float hy = startle ? -62f : -54f - bob;
+
+        using (GraphicsPath tp = startle
+            ? Bez(-36, by, -52, by - 14, -44, by - 40, -40, by - 54)
+            : Bez(-36, by + 2, -58, by + 2, -62, by - 32 + sway * .4f, -46 + sway * .3f, by - 44 + sway))
+            Tube(g, pal, tp, startle ? 13f : 8.5f, pal.Tail);
+
+        float[] hxs = { -22, -11, 8, 19 };
+        double[] offs = { 0, Math.PI, Math.PI, 0 };
+        bool[] fars = { false, true, true, false };
+        for (int i = 0; i < 4; i++) if (fars[i]) SideLeg(g, pal, ph, pose, by, hxs[i], offs[i], true);
+
+        using (GraphicsPath body = Ell(-6, by, startle ? 30f : 31f + step2 * 1.2f, startle ? 27f : 21f - step2 * 1.2f)) Shape(g, pal, body, pal.Body);
+        if (!pal.Stripe.IsEmpty)                                  // soc lung
+            foreach (int dx in new int[] { -22, -10, 2 })
+                Line(g, pal.Stripe, 3f, dx, by - 20, dx + 2, by - 11);
+        if (startle)                                              // long dung
+            using (Pen pen = MakePen(pal.Line, 1.8f))
+                for (int dx = -28; dx < 14; dx += 9)
+                    g.DrawLines(pen, new PointF[] { P(dx, by - 25), P(dx + 3, by - 33), P(dx + 6, by - 25) });
+
+        for (int i = 0; i < 4; i++) if (!fars[i]) SideLeg(g, pal, ph, pose, by, hxs[i], offs[i], false);
+
+        float hx = 30;
+        if (walking) hy += (float)(Math.Sin(ph * 2 + 1.2) * 1.4);          // dau gat gu nhe nguoc nhip than
+        GraphicsState hst = HeadBegin(g, hx, hy, 17);
+        if (walking)
+        {
+            g.TranslateTransform(hx - 8, hy + 17);
+            g.RotateTransform((float)(Math.Sin(ph + 0.6) * 0.075 * 180.0 / Math.PI));   // nghieng dau theo buoc chan
+            g.TranslateTransform(-(hx - 8), -(hy + 17));
+        }
+        Ears(g, pal, hx, hy, 0.9f, walking ? (float)(Math.Sin(ph * 2 + 2.0) * 2.5) : 0f);   // tai phap phong
+        using (GraphicsPath head = Ell(hx, hy, 25, 20.5f)) Shape(g, pal, head, pal.Head);
+        ForeheadStripes(g, pal, hx + 2, hy);
+        string mood = startle ? "shock" : "normal";
+        if (walking)                                              // luc di: chop mat, thinh thoang cuoi hip mat ^ ^
+            mood = (t % 7.0) < 1.3 ? "happy" : ((t % 3.7) < 0.13 ? "blink" : "normal");
+        Face(g, pal, hx + 8, hy - 2.5f, mood, lx, ly, 8.5f, 0, false, true);
+        g.Restore(hst);
+    }
+
+    static void SideLeg(Graphics g, Pal pal, double ph, string pose, float by, float hx, double off, bool far)
+    {
+        float px, py;
+        if (pose == "walk") { px = hx + (float)(Math.Sin(ph + off) * 10); py = -4 - (float)Math.Max(0.0, Math.Cos(ph + off)) * 7; }
+        else if (pose == "startle") { px = hx + (off < 2 ? 3 : -3); py = -4; }
+        else if (pose == "jump") { if (hx > 0) { px = hx + 15; py = -16; } else { px = hx - 15; py = -12; } }
+        else { px = hx; py = -4; }
+        Color fill = (far && pal.Body == null) ? pal.Shade : pal.Leg;      // tam the (co Body) chan trang
+        using (GraphicsPath l = Seg(hx, by + 10, px, py)) Tube(g, pal, l, 11f, fill);
+        Paw(g, pal, px + 1.5f, py, 7.2f, 5.4f);
+    }
+
+    static void DrawSit(Graphics g, Pal pal, double t, string pose, float lx, float ly, double prog)
+    {
+        bool wag = pose == "wag";
+        float sw = (float)(Math.Sin(t * (wag ? 9 : 2.0)) * (wag ? 15 : 4));
+        float bob = (float)(Math.Sin(t * 2.2) * 0.8);
+        float hy = -65 + bob;
+
+        using (GraphicsPath tp = Bez(20, -7, 54, -2, 66, -26, 52 + sw * .5f, -48 - Math.Abs(sw) * .3f + sw * .2f))
+            Tube(g, pal, tp, 9f, pal.Tail);
+        for (int s = -1; s <= 1; s += 2)
+            using (GraphicsPath h = Ell(s * 21, -15, 15, 14)) Shape(g, pal, h, pal.Body);
+        using (GraphicsPath body = Ell(0, -32 + bob * .5f, 25, 28)) Shape(g, pal, body, pal.Body);
+        using (GraphicsPath belly = Ell(0, -26, 13.5f, 19)) Fill(g, pal.Belly, belly);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            if (pose == "lick" && s == 1) continue;
+            using (GraphicsPath l = Seg(s * 9, -30, s * 9, -8)) Tube(g, pal, l, 9.5f, pal.Leg);
+            Paw(g, pal, s * 9, -6.5f, 8, 6);
+        }
+        GraphicsState hst = HeadBegin(g, 0, hy, 21);
+        Ears(g, pal, 0, hy, 1.05f, pose == "yawn" ? 2 : 0);
+        CheekTufts(g, pal, 0, hy, 28, 23);
+        using (GraphicsPath head = Ell(0, hy, 28, 23)) Shape(g, pal, head, pal.Head);
+        ForeheadStripes(g, pal, 0, hy);
+        bool blink = (t % 4.3) < 0.14;
+        string mood = "normal";
+        if (pose == "sit" || pose == "wag") mood = blink ? "blink" : "normal";
+        else if (pose == "lick" || pose == "yawn" || pose == "happy") mood = pose;
+        float op = pose == "yawn" ? (float)Math.Sin(Math.Min(1.0, prog) * Math.PI) : 0f;
+        Face(g, pal, 0, hy + 1, mood, lx, ly, 11.5f, op, pose == "lick");
+        g.Restore(hst);
+        if (pose == "lick")                                       // chan gio len mieng
+        {
+            float py = hy + 16 + (float)(Math.Sin(t * 7) * 3);
+            using (GraphicsPath l = Seg(15, -30, 9, py + 2)) Tube(g, pal, l, 9.5f, pal.Leg);
+            Paw(g, pal, 8, py, 7.5f, 7);
+        }
+    }
+
+    static void DrawSleep(Graphics g, Pal pal, double t)
+    {
+        float br = (float)(Math.Sin(t * 1.6) * 1.3);
+        using (GraphicsPath body = Ell(0, -20, 45, 20 + br)) Shape(g, pal, body, pal.Body);
+        if (!pal.Stripe.IsEmpty)
+            foreach (int dx in new int[] { -22, -10, 2, 14 })
+                Line(g, pal.Stripe, 3f, dx, -38 - br, dx + 2, -30 - br);
+        using (GraphicsPath tp = Bez(-42, -14, -30, 4, 28, 4, 48, -12)) Tube(g, pal, tp, 9f, pal.Tail);
+        GraphicsState st = g.Save();
+        g.TranslateTransform(24, -25 + br * .3f);
+        g.RotateTransform(0.15f * 180f / PI);
+        g.ScaleTransform(1.15f, 1.15f);
+        Ears(g, pal, 0, 0, 0.95f, 0);
+        using (GraphicsPath head = Ell(0, 0, 22, 18)) Shape(g, pal, head, pal.Head);
+        ForeheadStripes(g, pal, 0, 0);
+        Face(g, pal, 0, 1, "sleep", 0, 0, 9.5f, 0, false);
+        g.Restore(st);
+    }
+
+    static void DrawHang(Graphics g, Pal pal, double t, string pose, float lx, float ly)
+    {
+        bool fall = pose == "fall";
+        float sw = (float)(Math.Sin(t * 5) * (fall ? 3 : 6));
+        GraphicsState st = g.Save();
+        g.TranslateTransform(0, -82);
+        g.RotateTransform(sw * 0.012f * 180f / PI);
+        g.TranslateTransform(0, 82);
+        using (GraphicsPath tp = fall ? Bez(0, -30, 16, -44, 22, -60, 14, -74) : Bez(0, -26, 14 + sw, -14, 22 - sw, -8, 14 + sw, -1))
+            Tube(g, pal, tp, 8f, pal.Tail);
+        for (int s = -1; s <= 1; s += 2)
+        {
+            float tx = fall ? s * 26 : s * 11 + sw * .5f;
+            float ty = fall ? -52 + s * 4 : -6;
+            using (GraphicsPath l = Seg(s * 11, -30, tx, ty)) Tube(g, pal, l, 9f, pal.Leg);
+            Paw(g, pal, tx, ty, 6, 5);
+        }
+        using (GraphicsPath body = Ell(0, -42, 20, 29)) Shape(g, pal, body, pal.Body);
+        using (GraphicsPath belly = Ell(0, -38, 11, 18)) Fill(g, pal.Belly, belly);
+        float hy = -76;
+        GraphicsState hst = HeadBegin(g, 0, hy, 21);
+        Ears(g, pal, 0, hy, 1.0f, 0);
+        CheekTufts(g, pal, 0, hy, 27, 22);
+        using (GraphicsPath head = Ell(0, hy, 27, 22)) Shape(g, pal, head, pal.Head);
+        ForeheadStripes(g, pal, 0, hy);
+        Face(g, pal, 0, hy + 1, fall ? "shock" : "normal", lx, ly, 11.5f, 0, false);
+        g.Restore(hst);
+        g.Restore(st);
+    }
+
+    static void Overlays(Graphics g, string pose, double t)
+    {
+        if (pose == "sleep")
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                double u = (t * 0.5 + i / 3.0) % 1.0;
+                float size = (float)(10 + 7 * u);
+                using (Font f = new Font("Arial", size, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(255 * (1.0 - u)), 90, 102, 153)))
+                    g.DrawString("Z", f, b, (float)(34 + u * 22), (float)(-52 - u * 34) - size);
+            }
+        }
+        else if (pose == "startle")
+        {
+            using (Font f = new Font("Arial", 26f, FontStyle.Bold, GraphicsUnit.Pixel))
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(217, 38, 38)))
+                g.DrawString("!", f, b, 36f, -92f - 26f);
+        }
+        else if (pose == "happy")
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                double u = (t * 0.6 + i / 3.0) % 1.0;
+                using (GraphicsPath h = Heart((float)(-26 + i * 26 + Math.Sin(t * 3 + i) * 4), (float)(-96 - u * 34), (float)(5 + 2 * (1 - u))))
+                    Fill(g, Color.FromArgb((int)(255 * (1.0 - u * u)), 255, 89, 128), h);
+            }
+        }
+    }
+
+    // Goc toa do (0,0) = giua hai chan, y am la huong len.
+    public static void DrawCat(Graphics g, string pose, double t, int coat, int facing, float lx, float ly, double prog)
+    {
+        Pal pal = Pals[coat];
+        if (pose != "carry" && pose != "fall" && pose != "jump")
+            using (GraphicsPath sh = Ell(0, -1, pose == "sleep" ? 48 : 40, 5)) Fill(g, Color.FromArgb(41, 0, 0, 0), sh);
+        GraphicsState st = g.Save();
+        g.ScaleTransform(facing, 1);
+        float flx = lx * facing;
+        if (pose == "walk" || pose == "startle" || pose == "jump") DrawSide(g, pal, t, pose, flx, ly);
+        else if (pose == "sleep") DrawSleep(g, pal, t);
+        else if (pose == "carry" || pose == "fall") DrawHang(g, pal, t, pose, flx, ly);
+        else DrawSit(g, pal, t, pose, flx, ly, prog);
+        g.Restore(st);
+        Overlays(g, pose, t);
+    }
+
+    // ---- bong bong chat
+    public static SizeF Measure(string text)
+    {
+        measureG.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        return measureG.MeasureString(text, bubbleFont, 230);
+    }
+
+    public static void DrawBubble(Graphics g, string text, float x, float y, float w, float h, float tailX)
+    {
+        float r = 16;
+        using (GraphicsPath p = new GraphicsPath())
+        {
+            p.AddArc(x + w - 2 * r, y, 2 * r, 2 * r, 270, 90);
+            p.AddArc(x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, 0, 90);
+            p.AddLine(tailX + 8, y + h, tailX, y + h + 9);
+            p.AddLine(tailX, y + h + 9, tailX - 6, y + h);
+            p.AddArc(x, y + h - 2 * r, 2 * r, 2 * r, 90, 90);
+            p.AddArc(x, y, 2 * r, 2 * r, 180, 90);
+            p.CloseFigure();
+            Fill(g, Color.FromArgb(247, 255, 251, 247), p);
+            Stroke(g, Color.FromArgb(237, 140, 158), 2.0f, p);
+        }
+        using (SolidBrush b = new SolidBrush(Color.FromArgb(38, 33, 38)))
+            g.DrawString(text, bubbleFont, b, new RectangleF(x + 11, y + 8, 232, h), StringFormat.GenericDefault);
+    }
+
+    // Ve ca khung cua so (toa do logic WinW x WinH, nhan voi scale cho man hinh DPI cao).
+    public static void Paint(Graphics g, float scale, string pose, double t, int coat, int facing,
+        float lx, float ly, double prog, double hop, string bubble, float bx, float by, float bw, float bh)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        g.ResetTransform();
+        g.Clear(Color.Transparent);
+        g.ScaleTransform(scale, scale);
+        GraphicsState st = g.Save();
+        g.TranslateTransform(WinW / 2f, WinH - FeetPad - (float)hop);
+        DrawCat(g, pose, t, coat, facing, lx, ly, prog);
+        g.Restore(st);
+        if (bubble != null)
+        {
+            float tail = Math.Min(Math.Max(WinW / 2f, bx + 16), bx + bw - 16);
+            DrawBubble(g, bubble, bx, by, bw, bh, tail);
+        }
+    }
+
+    // --png: luoi tu the x mau long
+    public static void RenderSheet(string path)
+    {
+        string[] poses = { "walk", "sit", "lick", "yawn", "wag", "sleep", "startle", "carry", "fall", "jump", "happy" };
+        int cw = 150, ch = 140, W = cw * poses.Length, H = ch * Pals.Length + 110;
+        using (Bitmap bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
+        using (Graphics g = Graphics.FromImage(bmp))
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            g.Clear(Color.FromArgb(219, 230, 242));
+            for (int row = 0; row < Pals.Length; row++)
+                for (int i = 0; i < poses.Length; i++)
+                {
+                    GraphicsState st = g.Save();
+                    g.TranslateTransform(i * cw + cw / 2f, row * ch + ch - 18);
+                    DrawCat(g, poses[i], i * 0.9 + 0.37, row, 1, 0.3f, 0.1f, 0.5);
+                    g.Restore(st);
+                    if (row == 0)
+                        using (Font f = new Font("Arial", 12f, FontStyle.Regular, GraphicsUnit.Pixel))
+                            g.DrawString(poses[i], f, Brushes.DarkSlateGray, i * cw + 8, 2);
+                }
+            DrawBubble(g, "Lai code a. Tao doi. May thi ke.", 20, H - 100, 270, 48, 80);
+            bmp.Save(path, ImageFormat.Png);
+        }
+    }
+}
+'@
+Add-Type -TypeDefinition $csharp -ReferencedAssemblies System.Windows.Forms, System.Drawing
+
+# ---------------------------------------------------------------- tham so dong lenh (kieu --demo / --png out.png)
+$demo = $false; $pngOut = $null
+for ($i = 0; $i -lt $args.Count; $i++) {
+    switch -Regex ($args[$i]) {
+        '^--?demo$' { $demo = $true }
+        '^--?png$'  { if ($i + 1 -lt $args.Count) { $pngOut = $args[$i + 1]; $i++ } }
+    }
+}
+if ($pngOut) {
+    [Art]::RenderSheet([System.IO.Path]::GetFullPath($pngOut))
+    Write-Host "da ghi $pngOut"
+    return
+}
+
+[Native]::DpiAware()
+$g0 = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+$SC = [double]($g0.DpiX / 96.0)
+$g0.Dispose()
+
+# ---------------------------------------------------------------- hang so (toa do logic; nhan $SC ra pixel)
+$WIN_W = 320; $WIN_H = 240; $FEET_PAD = 6
+$CAT_HALF_W = 56; $CAT_TOP = $WIN_H - 118; $BUB_BOTTOM = $WIN_H - 124
+$MARGIN = 60
+$K = if ($demo) { 4.0 } else { 1.0 }           # he so tang toc cho --demo
+$rng = New-Object System.Random
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+$errLog = Join-Path $env:TEMP 'cat-error.log'
+
+$Weekdays = @('Chủ nhật', 'thứ Hai', 'thứ Ba', 'thứ Tư', 'thứ Năm', 'thứ Sáu', 'thứ Bảy')   # theo [DayOfWeek]
+$CoatNames = @('Cam', 'Đen', 'Xám', 'Tam thể')
+
+# ---------------------------------------------------------------- trang thai
+# $S: toan bo trang thai trong mot hashtable (tranh rac rui pham vi bien trong handler)
+$S = @{
+    x = 400.0; y = 400.0; vy = 0.0; dir = 1; speed = 55.0
+    state = 'sit'; t = 0.0; dur = 2.0; sit = 'sit'
+    surf = $null; perchUntil = 0.0; surfs = @(); lastSurfPoll = 0.0; noLand = 0L
+    jump = $null; hop = 0.0
+    pokes = New-Object System.Collections.Generic.List[double]
+    pets = New-Object System.Collections.Generic.List[double]
+    ptr = $null; lastPtr = $null; lastMove = 0.0; idleSleep = 60.0 / $K; sleepLock = 0.0
+    bText = $null; bUntil = 0.0; bRect = $null
+    recent = New-Object System.Collections.Generic.List[string]
+    aiLine = $null; aiTask = $null; nextAi = 0.0; greeted = $false
+    muted = $false; coat = 0; clock = 0.0; press = $null
+    last = 0.0; interval = 40; hitOn = $null; lastTop = 0.0; lastPos = $null
+}
+# ---- cau hinh server thoai: nguoi dung nhap o hop thoai lan dau (luu %APPDATA%\desktop-cat\config.json);
+#      bien moi truong CAT_SERVER_URL / CAT_SERVER_TOKEN (neu dat) se ghi de va bo qua hop thoai.
+$cfgDir = Join-Path $env:APPDATA 'desktop-cat'
+$cfgPath = Join-Path $cfgDir 'config.json'
+$cfg = $null
+if (Test-Path $cfgPath) { try { $cfg = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+$serverUrl = $env:CAT_SERVER_URL
+$serverToken = $env:CAT_SERVER_TOKEN
+$needSetup = -not $env:CAT_SERVER_URL
+if ($needSetup -and $cfg -and $cfg.url -and $cfg.token) { $serverUrl = [string]$cfg.url; $serverToken = [string]$cfg.token; $needSetup = $false }
+$http = New-Object System.Net.Http.HttpClient
+$http.Timeout = [TimeSpan]::FromSeconds(15)
+
+# 'localhost:8787' -> 'http://localhost:8787/line' (nguoi dung khong can nho http:// va /line)
+function NormalizeUrl([string]$u) {
+    $u = $u.Trim()
+    if (-not $u) { return $u }
+    if ($u -notmatch '://') { $u = "http://$u" }
+    if (($u -split '://', 2)[1].IndexOf('/') -lt 0) { $u += '/line' }
+    $u
+}
+if ($serverUrl) { $serverUrl = NormalizeUrl $serverUrl }
+
+function Now { $sw.Elapsed.TotalSeconds }
+function Rnd([double]$a, [double]$b) { ($a + $rng.NextDouble() * ($b - $a)) / $K }   # khoang thoi gian, co tang toc
+function RndRaw([double]$a, [double]$b) { $a + $rng.NextDouble() * ($b - $a) }
+function Pick($arr) { $arr[$rng.Next(0, @($arr).Count)] }
+function WPick($names, $weights) {
+    $total = 0.0; foreach ($w in $weights) { $total += $w }
+    $r = $rng.NextDouble() * $total
+    for ($i = 0; $i -lt $names.Count; $i++) { $r -= $weights[$i]; if ($r -le 0) { return $names[$i] } }
+    return $names[$names.Count - 1]
+}
+function Area([double]$x, [double]$y) {
+    [System.Windows.Forms.Screen]::FromPoint((New-Object System.Drawing.Point ([int]$x), ([int]($y - 20)))).WorkingArea
+}
+function FloorY { $a = Area $S.x $S.y; [double]($a.Y + $a.Height) }
+
+# ---------------------------------------------------------------- cua so
+$form = New-Object CatForm
+$form.FormBorderStyle = 'None'
+$form.ShowInTaskbar = $false
+$form.StartPosition = 'Manual'
+$form.TopMost = $true
+$WP = [int]($WIN_W * $SC); $HP = [int]($WIN_H * $SC)
+$form.Size = New-Object System.Drawing.Size $WP, $HP
+$form.Location = New-Object System.Drawing.Point -32000, -32000      # tranh nhay hinh truoc lan Present dau
+$bmp = New-Object System.Drawing.Bitmap $WP, $HP, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+$gfx = [System.Drawing.Graphics]::FromImage($bmp)
+$null = $form.Handle                                                  # tao handle som
+
+function WinOrigin { @([int]($S.x - $WP / 2), [int]($S.y - ($WIN_H - $FEET_PAD) * $SC)) }
+
+# ---------------------------------------------------------------- thoai
+function LayoutBubble {
+    # tinh cho dat bong bong (toa do logic), kep trong man hinh, roi nho vung hit moi
+    $sz = [Art]::Measure($S.bText)
+    $bw = $sz.Width + 22; $bh = $sz.Height + 16
+    $wa = Area $S.x $S.y
+    $winX = ($S.x - $WP / 2) / $SC                                   # toa do logic cua mep trai cua so
+    $waX = $wa.X / $SC; $waW = $wa.Width / $SC
+    $bx = $WIN_W / 2 - $bw / 2
+    $bx = [Math]::Max($bx, $waX - $winX + 4)
+    $bx = [Math]::Min($bx, $waX + $waW - $winX - $bw - 4)
+    $bx = [Math]::Max(0, [Math]::Min($bx, $WIN_W - $bw))
+    $S.bRect = @($bx, ($BUB_BOTTOM - $bh), $bw, $bh)
+}
+
+function Say([string]$text, [double]$secs = 0) {
+    if ($S.muted) { return }
+    $S.recent.Add($text); if ($S.recent.Count -gt 10) { $S.recent.RemoveAt(0) }
+    if ($secs -le 0) { $secs = [Math]::Min(8.0, [Math]::Max(3.0, 2.2 + $text.Length * 0.07)) / [Math]::Sqrt($K) }
+    $S.bText = $text; $S.bUntil = (Now) + $secs
+    LayoutBubble
+}
+function HideBubble { $S.bText = $null; $S.bRect = $null }
+
+# ---------------------------------------------------------------- server thoai
+# ~15 phut mot lan gui (gio + tieu de cua so dang focus) len server (dia chi + token nhap o hop thoai), nhan ve 1 cau.
+# Server giu API key (server/cat_server.py). Bo qua hop thoai = meo cam. Loi mang -> im lang.
+function NewAiRequest([string]$url, [string]$token, [string]$title, [string]$event = 'periodic') {
+    if ($title.Length -gt 200) { $title = $title.Substring(0, 200) }
+    $d = Get-Date
+    $body = @{ weekday = $Weekdays[[int]$d.DayOfWeek]; time = $d.ToString('HH:mm'); window_title = $title; event = $event } | ConvertTo-Json -Compress
+    $req = New-Object System.Net.Http.HttpRequestMessage ([System.Net.Http.HttpMethod]::Post), $url
+    if ($token) { $req.Headers.Add('Authorization', "Bearer $token") }
+    $req.Content = New-Object System.Net.Http.StringContent $body, ([System.Text.Encoding]::UTF8), 'application/json'
+    $req
+}
+function StartAi {
+    $ev = if ($S.greeted) { 'periodic' } else { 'greeting' }      # lan goi dau sau khi mo = loi chao
+    $S.greeted = $true
+    $S.aiTask = $http.SendAsync((NewAiRequest $serverUrl $serverToken ([Native]::ForegroundTitle($form.Handle)) $ev))
+}
+function ParseLine($resp) {
+    $json = $resp.Content.ReadAsStringAsync().Result | ConvertFrom-Json
+    $text = ([string]$json.line).Trim().Trim([char[]]@([char]34, [char]39, [char]0x201C, [char]0x201D)) -replace '\s+', ' '
+    if ($text.Length -gt 0 -and $text.Length -le 120 -and ($text -split ' ').Count -le 16) { return $text }
+    $null
+}
+# Kiem tra ket noi dong bo (chi dung trong hop thoai). -> @{ ok; line; msg }
+function TestServer([string]$url, [string]$token) {
+    try {
+        $resp = $http.SendAsync((NewAiRequest $url $token 'kết nối thử' 'greeting')).Result
+        if ($resp.IsSuccessStatusCode) { return @{ ok = $true; line = (ParseLine $resp); msg = '' } }
+        $code = [int]$resp.StatusCode
+        $msg = switch ($code) {
+            401 { 'Sai token.' }
+            429 { 'Server báo gọi quá dày, thử lại sau 1 phút.' }
+            { $_ -eq 500 -or $_ -eq 502 } { 'Server chạy nhưng không gọi được model (kiểm tra API key ở phía server).' }
+            default { "Server trả lỗi $code." }
+        }
+        return @{ ok = $false; line = $null; msg = $msg }
+    } catch {
+        return @{ ok = $false; line = $null; msg = 'Không kết nối được server (đã chạy server chưa? địa chỉ đúng chưa?).' }
+    }
+}
+# Hop thoai nhap dia chi + token. -> @{ url; token; line } hoac $null neu bo qua
+function SettingsDialog([string]$url, [string]$token) {
+    $r = @{ out = $null }
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = 'Mèo khinh đời - kết nối server'
+    $dlg.FormBorderStyle = 'FixedDialog'; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.StartPosition = 'CenterScreen'; $dlg.TopMost = $true
+    $dlg.ClientSize = New-Object System.Drawing.Size 400, 235
+    function Add-Ctl($ctl, $x, $y, $w, $h, $text) {
+        $ctl.Location = New-Object System.Drawing.Point $x, $y
+        $ctl.Size = New-Object System.Drawing.Size $w, $h
+        if ($null -ne $text) { $ctl.Text = $text }
+        $dlg.Controls.Add($ctl); $ctl
+    }
+    $null = Add-Ctl (New-Object System.Windows.Forms.Label) 12 10 376 36 'Nhập thông tin server thoại để mèo biết nói. Bỏ qua thì mèo sẽ im lặng.'
+    $null = Add-Ctl (New-Object System.Windows.Forms.Label) 12 52 376 18 'Địa chỉ server:'
+    $tbUrl = Add-Ctl (New-Object System.Windows.Forms.TextBox) 12 70 376 24 $(if ($url) { $url } else { 'http://127.0.0.1:8787/line' })
+    $null = Add-Ctl (New-Object System.Windows.Forms.Label) 12 102 376 18 'Token:'
+    $tbTok = Add-Ctl (New-Object System.Windows.Forms.TextBox) 12 120 376 24 $token
+    $tbTok.UseSystemPasswordChar = $true
+    $chk = Add-Ctl (New-Object System.Windows.Forms.CheckBox) 12 150 200 22 'Hiện token'
+    $st = Add-Ctl (New-Object System.Windows.Forms.Label) 12 176 376 22 ''
+    $btnSkip = Add-Ctl (New-Object System.Windows.Forms.Button) 12 202 90 26 'Bỏ qua'
+    $btnNoTest = Add-Ctl (New-Object System.Windows.Forms.Button) 150 202 140 26 'Lưu không kiểm tra'
+    $btnSave = Add-Ctl (New-Object System.Windows.Forms.Button) 298 202 90 26 'Lưu'
+    $dlg.AcceptButton = $btnSave
+    $chk.Add_CheckedChanged({ $tbTok.UseSystemPasswordChar = -not $chk.Checked }.GetNewClosure())
+    $btnSkip.Add_Click({ $dlg.Close() }.GetNewClosure())
+    $btnNoTest.Add_Click({
+        $u = NormalizeUrl $tbUrl.Text; $t = $tbTok.Text.Trim()
+        if (-not $u -or -not $t) { $st.ForeColor = [System.Drawing.Color]::Firebrick; $st.Text = 'Cần nhập cả địa chỉ và token.'; return }
+        $r.out = @{ url = $u; token = $t; line = $null }; $dlg.Close()
+    }.GetNewClosure())
+    $btnSave.Add_Click({
+        $u = NormalizeUrl $tbUrl.Text; $t = $tbTok.Text.Trim()
+        if (-not $u -or -not $t) { $st.ForeColor = [System.Drawing.Color]::Firebrick; $st.Text = 'Cần nhập cả địa chỉ và token.'; return }
+        $st.ForeColor = [System.Drawing.Color]::Gray; $st.Text = 'Đang kiểm tra kết nối...'; $dlg.Refresh()
+        $res = TestServer $u $t
+        if ($res.ok) { $r.out = @{ url = $u; token = $t; line = $res.line }; $dlg.Close() }
+        else { $st.ForeColor = [System.Drawing.Color]::Firebrick; $st.Text = 'Thất bại: ' + $res.msg }
+    }.GetNewClosure())
+    $null = $dlg.ShowDialog()
+    $dlg.Dispose()
+    $r.out
+}
+# Mo hop thoai (lan dau chay, hoac tu menu). Thanh cong thi meo noi luon cau server vua tra.
+function OpenSettings {
+    $res = SettingsDialog $serverUrl $serverToken
+    if (-not $res) { return }
+    $script:serverUrl = $res.url; $script:serverToken = $res.token
+    $null = New-Item -ItemType Directory -Force -Path $cfgDir
+    @{ url = $res.url; token = $res.token } | ConvertTo-Json | Set-Content -Path $cfgPath -Encoding UTF8
+    $S.nextAi = (Now) + (Rnd 840 960)
+    if ($res.line) { $S.greeted = $true; $S.aiLine = $res.line }
+}
+function PollAi {
+    $task = $S.aiTask
+    if ($null -eq $task -or -not $task.IsCompleted) { return }
+    $S.aiTask = $null
+    try {
+        if ($task.IsFaulted -or $task.IsCanceled) { return }
+        $resp = $task.Result
+        if (-not $resp.IsSuccessStatusCode) { return }
+        $text = ParseLine $resp
+        if ($text) { $S.aiLine = $text }
+    } catch { }
+}
+
+# Khong con thoai ngau nhien: meo chi noi khi bi tuong tac hoac khi server gui cau ve.
+function MaybeSpeak([double]$now) {
+    if ($S.bText -and $now -gt $S.bUntil) { HideBubble }
+    if ($serverUrl -and $null -eq $S.aiTask -and $now -ge $S.nextAi) {
+        $S.nextAi = $now + (Rnd 840 960)                           # ~15 phut
+        try { StartAi } catch { $S.aiTask = $null }
+    }
+    PollAi
+    if ($S.aiLine -and -not $S.muted -and -not $S.bText -and @('sleep', 'carry', 'fall', 'jump', 'startle') -notcontains $S.state) {
+        $line = $S.aiLine; $S.aiLine = $null
+        Say $line (9.0 / [Math]::Sqrt($K))
+    }
+}
+
+# ---------------------------------------------------------------- may trang thai
+# walk/sit/chase : tren mat dat hoac mep cua so ($S.surf)
+# sleep          : chuot im lau; thuc khi chuot dong day (ve cham 2 fps)
+# startle        : bi choc -> nhay giat minh roi chay di
+# carry          : dang bi keo; tha ra -> fall (roi, dap xuong mat dat / mep cua so)
+# jump           : nhay parabol len mep tren cua so
+function Enter([string]$st, $dur = $null) {
+    $S.state = $st; $S.t = 0.0; $S.dur = $dur
+    if ($st -ne 'startle') { $S.hop = 0.0 }
+}
+function Bounds {
+    $wa = Area $S.x $S.y
+    $lo = $wa.X + $MARGIN * $SC; $hi = $wa.X + $wa.Width - $MARGIN * $SC
+    if ($S.surf) {
+        $lo = [Math]::Max($lo, $S.surf.Left + 30 * $SC)
+        $hi = [Math]::Min($hi, $S.surf.Left + $S.surf.Width - 30 * $SC)
+        if ($hi -lt $lo) { $hi = $lo }
+    }
+    , @($lo, $hi)
+}
+function EnterWalk($dur = $null, $speed = $null) {
+    $b = Bounds
+    $S.dir = if ($rng.NextDouble() -lt 0.5 -or $S.x -lt $b[0] + 20) { 1 } else { -1 }
+    if ($S.x -gt $b[1] - 20) { $S.dir = -1 }
+    $S.speed = if ($speed) { $speed * $SC } else { (RndRaw 40 70) * $SC }
+    Enter 'walk' $(if ($dur) { $dur } else { Rnd 4 10 })
+}
+function EnterSit($kind = $null, $dur = $null) {
+    if (-not $kind) { $kind = WPick @('sit', 'lick', 'yawn', 'wag') @(3, 3, 2, 2) }
+    $S.sit = $kind
+    $base = switch ($kind) { 'sit' { 3, 7 } 'lick' { 3, 6 } 'yawn' { 2.4, 2.8 } default { 2.5, 5 } }
+    Enter 'sit' $(if ($dur) { $dur } else { Rnd $base[0] $base[1] })
+}
+function RefreshSurfaces([double]$now) {
+    $S.lastSurfPoll = $now
+    try { $S.surfs = @([Native]::GetWindows($form.Handle)) } catch { $S.surfs = @() }
+}
+function PerchCandidates {
+    $wa = Area $S.x $S.y
+    $floor = $wa.Y + $wa.Height
+    @($S.surfs | Where-Object {
+        $_.Width -ge 200 * $SC -and $_.Top -ge $wa.Y + 130 * $SC -and $_.Top -le $floor - 70 * $SC -and
+        ($floor - $_.Top) -le 650 * $SC -and ($_.Left + $_.Width) -ge $wa.X + 150 * $SC -and
+        $_.Left -le $wa.X + $wa.Width - 150 * $SC })
+}
+function StartJump($w) {
+    $wa = Area $S.x $S.y
+    $lo = [Math]::Max($w.Left + 40 * $SC, $wa.X + $MARGIN * $SC)
+    $hi = [Math]::Min($w.Left + $w.Width - 40 * $SC, $wa.X + $wa.Width - $MARGIN * $SC)
+    if ($hi -le $lo) { EnterSit; return }
+    $tx = RndRaw $lo $hi; $ty = [double]$w.Top
+    $dist = [Math]::Sqrt([Math]::Pow($tx - $S.x, 2) + [Math]::Pow($ty - $S.y, 2))
+    $S.jump = @{ x0 = $S.x; y0 = $S.y; x1 = $tx; y1 = $ty; T = 0.45 + $dist / (1500.0 * $SC); w = $w }
+    $S.dir = if ($tx -gt $S.x) { 1 } else { -1 }
+    Enter 'jump'
+}
+function PickNext([double]$now) {
+    $names = @('walk', 'sit'); $wts = @(40, 32)
+    $grounded = ($null -eq $S.surf)
+    if ($S.ptr -and [Math]::Abs($S.ptr.X - $S.x) -gt 160 * $SC) { $names += 'chase'; $wts += 12 }
+    if ($grounded -and ($now - $S.lastSurfPoll) -gt 3) { RefreshSurfaces $now }
+    $cand = @(PerchCandidates)
+    if ($grounded -and $cand.Count -gt 0) { $names += 'perch'; $wts += 9 }
+    switch (WPick $names $wts) {
+        'walk'  { EnterWalk }
+        'sit'   { EnterSit }
+        'chase' { Enter 'chase' (Rnd 4 8); $S.speed = 150 * $SC }
+        'perch' { StartJump (Pick $cand) }
+    }
+}
+function Land {
+    $S.vy = 0.0; $S.noLand = 0L
+    $b = Bounds
+    $S.x = [Math]::Max($b[0], [Math]::Min($b[1], $S.x))
+    EnterSit 'sit' (Rnd 1.5 3)
+}
+function DropOff {
+    $S.noLand = $S.surf.Id; $S.surf = $null; $S.vy = 0.0
+    Enter 'fall'
+}
+function FollowSurface([double]$now) {
+    if (($now - $S.lastSurfPoll) -lt 0.5) { return }
+    RefreshSurfaces $now
+    $cur = $S.surfs | Where-Object { $_.Id -eq $S.surf.Id } | Select-Object -First 1
+    if ($null -eq $cur -or $S.x -lt $cur.Left -or $S.x -gt $cur.Left + $cur.Width) { DropOff; return }
+    $S.surf = $cur
+    $S.y = [double]$cur.Top
+    if ($now -gt $S.perchUntil) { DropOff }
+}
+function FallStep([double]$dt) {
+    $old = $S.y
+    $S.vy += 1900.0 * $SC * $dt
+    $S.y += $S.vy * $dt
+    $floor = FloorY
+    foreach ($w in $S.surfs) {                                   # dap xuong mep cua so neu roi ngang qua
+        if ($w.Id -ne $S.noLand -and $w.Width -gt 120 * $SC -and $old -le $w.Top + 1 -and $w.Top + 1 -le $S.y -and
+            $S.x -ge $w.Left + 10 -and $S.x -le $w.Left + $w.Width - 10 -and $w.Top -lt $floor - 40 * $SC) {
+            $S.surf = $w; $S.y = [double]$w.Top; $S.perchUntil = (Now) + (Rnd 8 20); Land; return
+        }
+    }
+    if ($S.y -ge $floor) { $S.y = $floor; $S.surf = $null; Land }
+}
+function JumpStep {
+    $j = $S.jump
+    $u = [Math]::Min(1.0, $S.t / $j.T)
+    $S.x = $j.x0 + ($j.x1 - $j.x0) * $u
+    $S.y = $j.y0 + ($j.y1 - $j.y0) * $u - [Math]::Sin([Math]::PI * $u) * 70 * $SC
+    if ($u -ge 1.0) {
+        $S.surf = $j.w; $S.perchUntil = (Now) + (Rnd 8 20); $S.y = [double]$j.y1
+        EnterSit 'sit' (Rnd 2 4)
+    }
+}
+function Wake { EnterSit 'yawn' }
+
+function Update([double]$dt, [double]$now) {
+    $S.t += $dt
+    $st = $S.state
+    if ($st -eq 'carry') { return }
+    if ($st -eq 'sleep') {                                       # chuot dong day -> thuc
+        if ($now -gt $S.sleepLock -and ($now - $S.lastMove) -lt 0.6) { Wake }
+        return
+    }
+    if (($st -eq 'walk' -or $st -eq 'sit') -and ($now - $S.lastMove) -gt $S.idleSleep -and $null -eq $S.surf) {
+        Enter 'sleep'; return
+    }
+    $b = Bounds; $lo = $b[0]; $hi = $b[1]
+    switch ($st) {
+        'walk' {
+            $S.x += $S.dir * $S.speed * $dt
+            if ($S.x -lt $lo -or $S.x -gt $hi) { $S.x = [Math]::Max($lo, [Math]::Min($hi, $S.x)); $S.dir = -$S.dir }
+            if ($S.t -gt $S.dur) { PickNext $now }
+        }
+        { $_ -eq 'sit' -or $_ -eq 'happy' } { if ($S.t -gt $S.dur) { PickNext $now } }
+        'chase' {
+            $dx = $S.ptr.X - $S.x
+            if ([Math]::Abs($dx) -gt 28 * $SC) {
+                $S.dir = if ($dx -gt 0) { 1 } else { -1 }
+                $S.x = [Math]::Max($lo, [Math]::Min($hi, $S.x + $S.dir * $S.speed * $dt))
+            }
+            if ([Math]::Abs($dx) -le 28 * $SC -or $S.t -gt $S.dur) {  # duoi kip hoac het hung -> bo di
+                EnterWalk (Rnd 3 6) 60
+                $S.dir = if ($dx -gt 0) { -1 } else { 1 }
+            }
+        }
+        'startle' {
+            $S.hop = [Math]::Max(0.0, [Math]::Sin([Math]::PI * [Math]::Min($S.t / 0.45, 1.0))) * 24
+            if ($S.t -gt 0.9) {
+                EnterWalk (Rnd 1.5 3) 150
+                $S.dir = if ($S.ptr.X -gt $S.x) { -1 } else { 1 }
+            }
+        }
+        'fall' { FallStep $dt }
+        'jump' { JumpStep }
+    }
+    if ($S.surf -and @('walk', 'sit', 'chase', 'happy') -contains $S.state) { FollowSurface $now }
+}
+
+# ---------------------------------------------------------------- ve + click-through
+function PoseName {
+    switch ($S.state) {
+        'chase' { 'walk' } 'walk' { 'walk' } 'sit' { $S.sit } 'happy' { 'happy' }
+        default { $S.state }
+    }
+}
+
+function HitRects {
+    # vung nhan chuot (toa do man hinh, pixel): hitbox meo + bong bong
+    $o = WinOrigin
+    $r = @(, @(($o[0] + ($WIN_W / 2 - $CAT_HALF_W) * $SC), ($o[1] + $CAT_TOP * $SC), (2 * $CAT_HALF_W * $SC), (($WIN_H - $CAT_TOP) * $SC)))
+    if ($S.bRect) {
+        $b = $S.bRect
+        $r += , @(($o[0] + $b[0] * $SC), ($o[1] + $b[1] * $SC), ($b[2] * $SC), (($b[3] + 10) * $SC))
+    }
+    , $r                                                   # dau phay: giu nguyen mang long nhau
+}
+function InRects($rects, $p) {
+    foreach ($r in @($rects)) {
+        if ($p.X -ge $r[0] -and $p.X -lt $r[0] + $r[2] -and $p.Y -ge $r[1] -and $p.Y -lt $r[1] + $r[3]) { return $true }
+    }
+    $false
+}
+
+# Click-through: ngoai hitbox thi bat WS_EX_TRANSPARENT (chuot xuyen xuong cua so duoi),
+# trong hitbox (hoac dang keo tha) thi tat de nhan chuot. Chay bang timer rieng 50ms
+# de van nhay du khi meo dang ngu (timer chinh cham lai).
+function UpdateClickThrough {
+    $p = [System.Windows.Forms.Cursor]::Position
+    $inside = ($null -ne $S.press) -or (InRects (HitRects) $p)
+    $want = -not $inside
+    if ($S.hitOn -ne $want) { $S.hitOn = $want; [Native]::SetClickThrough($form.Handle, $want) }
+}
+
+function Render {
+    $pose = PoseName
+    $px = 0.0; $py = 0.0
+    if ($S.ptr) {
+        $px = [Math]::Max(-1, [Math]::Min(1, ($S.ptr.X - $S.x) / (300.0 * $SC)))
+        $py = [Math]::Max(-1, [Math]::Min(1, ($S.ptr.Y - ($S.y - 60 * $SC)) / (300.0 * $SC)))
+    }
+    $prog = 0.0
+    if ($pose -eq 'yawn') { $prog = [Math]::Min(1.0, $S.t / [Math]::Max([double]$S.dur, 0.01)) }
+    $bt = $null; $bx = 0; $by = 0; $bw = 0; $bh = 0
+    if ($S.bText -and $S.bRect) { $bt = $S.bText; $bx = $S.bRect[0]; $by = $S.bRect[1]; $bw = $S.bRect[2]; $bh = $S.bRect[3] }
+    [Art]::Paint($gfx, [single]$SC, $pose, $S.clock, $S.coat, $S.dir, [single]$px, [single]$py, $prog, $S.hop, $bt,
+        [single]$bx, [single]$by, [single]$bw, [single]$bh)
+    $o = WinOrigin
+    [Native]::Present($form.Handle, $bmp, $o[0], $o[1])
+}
+
+# ---------------------------------------------------------------- chuot / menu
+function PollPointer([double]$now) {
+    $p = [System.Windows.Forms.Cursor]::Position
+    if ($null -eq $S.lastPtr -or [Math]::Abs($p.X - $S.lastPtr.X) + [Math]::Abs($p.Y - $S.lastPtr.Y) -gt 3) { $S.lastMove = $now; $S.lastPtr = $p }
+    $S.ptr = $p
+}
+
+function Poke {
+    $now = Now
+    $S.pokes.Add($now); if ($S.pokes.Count -gt 4) { $S.pokes.RemoveAt(0) }
+    $S.lastMove = $now
+    Enter 'startle' 0.9
+}
+
+$form.Add_MouseDown({
+    param($sender, $e)
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
+        $menu.Show([System.Windows.Forms.Cursor]::Position)
+    } elseif ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+        # bam vao bong bong -> tat bong bong
+        if ($S.bRect -and $e.Y / $SC -lt $CAT_TOP) { HideBubble; return }
+        $c = [System.Windows.Forms.Cursor]::Position
+        $S.press = @{ rx = $c.X; ry = $c.Y; cx = $S.x; cy = $S.y; moved = $false }
+    }
+})
+$form.Add_MouseMove({
+    param($sender, $e)
+    $c = [System.Windows.Forms.Cursor]::Position
+    if ($S.press) {
+        $p = $S.press
+        if (-not $p.moved -and ([Math]::Abs($c.X - $p.rx) + [Math]::Abs($c.Y - $p.ry)) -gt 8) {
+            $p.moved = $true; $S.surf = $null; $S.noLand = 0L
+            Enter 'carry'
+        }
+        if ($p.moved) {
+            $S.x = $p.cx + $c.X - $p.rx; $S.y = $p.cy + $c.Y - $p.ry
+            $S.dir = if ($c.X -ge $p.rx) { 1 } else { -1 }
+        }
+        return
+    }
+    # vuot ve: re chuot lien tuc qua meo
+    $now = Now
+    $S.pets.Add($now); if ($S.pets.Count -gt 25) { $S.pets.RemoveAt(0) }
+    if ($S.pets.Count -ge 25 -and ($now - $S.pets[0]) -lt 2.5 -and @('sit', 'walk', 'sleep') -contains $S.state) {
+        $S.pets.Clear()
+        Enter 'happy' (3.5 / [Math]::Sqrt($K))
+    }
+})
+$form.Add_MouseUp({
+    param($sender, $e)
+    $p = $S.press; $S.press = $null
+    if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Left -or $null -eq $p) { return }
+    if ($p.moved) {                                              # tha ra -> roi
+        RefreshSurfaces (Now); $S.vy = 0.0; Enter 'fall'
+    } else { Poke }
+})
+
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$miFeed = $menu.Items.Add('Cho ăn')
+$miSleep = $menu.Items.Add('Cho ngủ')
+$miMute = $menu.Items.Add('Im đi')
+$miSettings = $menu.Items.Add('Cài đặt server...')
+$miColor = New-Object System.Windows.Forms.ToolStripMenuItem 'Đổi màu lông'
+for ($ci = 0; $ci -lt 4; $ci++) {
+    $it = $miColor.DropDownItems.Add($CoatNames[$ci])
+    $it.Tag = $ci
+    $it.Add_Click({ param($s2, $e2) $S.coat = [int]$s2.Tag })
+}
+$null = $menu.Items.Add($miColor)
+$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$miQuit = $menu.Items.Add('Thoát')
+$miFeed.Add_Click({
+    Enter 'happy' (4.0 / [Math]::Sqrt($K)); $S.lastMove = Now
+})
+$miSleep.Add_Click({
+    if ($S.surf) { return }
+    Enter 'sleep'; $S.sleepLock = (Now) + 15.0 / $K          # bo qua chuot mot luc
+})
+$miMute.Add_Click({
+    $S.muted = -not $S.muted
+    if ($S.muted) { $miMute.Text = 'Nói đi'; HideBubble } else { $miMute.Text = 'Im đi' }
+})
+$miSettings.Add_Click({ OpenSettings })
+$miQuit.Add_Click({ $form.Close() })
+
+# ---------------------------------------------------------------- vong lap
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 40
+$timer.Add_Tick({
+    try {
+        $now = Now
+        $dt = [Math]::Min($now - $S.last, 0.1); $S.last = $now
+        if ($S.state -eq 'sleep') { $S.clock = $now % 1000 } else { $S.clock += $dt }
+        PollPointer $now
+        Update $dt $now
+        MaybeSpeak $now
+        if ($S.bText) { LayoutBubble }
+        Render
+        if (($now - $S.lastTop) -gt 5) { $S.lastTop = $now; [Native]::KeepOnTop($form.Handle) }
+        # ngu: tam dung animation (2 fps); ngoi: 15 fps; di chuyen: 25 fps
+        $want = if ($S.state -eq 'sleep') { 500 } elseif ($S.state -eq 'sit' -or $S.state -eq 'happy') { 66 } else { 40 }
+        if ($want -ne $timer.Interval) { $timer.Interval = $want }
+    } catch {
+        Add-Content -Path $errLog -Value ("{0} {1}" -f (Get-Date), $_.Exception.ToString())
+    }
+})
+$hitTimer = New-Object System.Windows.Forms.Timer
+$hitTimer.Interval = 50
+$hitTimer.Add_Tick({ try { UpdateClickThrough } catch { } })
+
+$form.Add_Shown({
+    $now = Now
+    $S.last = $now; $S.lastMove = $now
+    $S.nextAi = $now + 3.0                                        # goi server ngay khi mo (sau 3 giay), roi ~15 phut/lan
+    $wa = Area 400 400
+    $S.x = $wa.X + $wa.Width * 0.4; $S.y = [double]($wa.Y + $wa.Height)
+    Enter 'sit' 1.5
+    $timer.Start(); $hitTimer.Start()
+    if ($needSetup) { OpenSettings }                              # chua co token: hoi ngay khi mo
+})
+$form.Add_FormClosed({ $timer.Stop(); $hitTimer.Stop() })
+
+[System.Windows.Forms.Application]::Run($form)
