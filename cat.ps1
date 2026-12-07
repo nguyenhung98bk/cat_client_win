@@ -193,6 +193,7 @@ public static class Art
     public const int WinW = 320, WinH = 240, FeetPad = 6;
     static readonly float PI = (float)Math.PI;
     const float HeadK = 1.2f;                // dau to hon than -> dang chibi
+    public static float CatScale = 0.5f;     // kich thuoc meo so voi thiet ke goc (dat boi SetCatSize trong PowerShell)
     public static Pal[] Pals;
     static Font bubbleFont = new Font("Segoe UI", 14.5f, FontStyle.Regular, GraphicsUnit.Pixel);
     static Bitmap measureBmp = new Bitmap(1, 1);
@@ -713,6 +714,7 @@ public static class Art
         g.ScaleTransform(scale, scale);
         GraphicsState st = g.Save();
         g.TranslateTransform(WinW / 2f, WinH - FeetPad - (float)hop);
+        g.ScaleTransform(CatScale, CatScale);
         DrawCat(g, pose, t, coat, facing, lx, ly, prog);
         g.Restore(st);
         if (bubble != null)
@@ -773,7 +775,20 @@ $g0.Dispose()
 
 # ---------------------------------------------------------------- hang so (toa do logic; nhan $SC ra pixel)
 $WIN_W = 320; $WIN_H = 240; $FEET_PAD = 6
-$CAT_HALF_W = 56; $CAT_TOP = $WIN_H - 118; $BUB_BOTTOM = $WIN_H - 124
+# kich thuoc meo: nho / vua / lon (menu chuot phai -> "Kich thuoc", luu trong config). He so so voi thiet ke goc.
+$SizeKeys = @('small', 'medium', 'large'); $SizeNames = @('Nhỏ', 'Vừa', 'Lớn'); $SizeScales = @(0.5, 1.0, 1.4)
+$sizeKey = 'small'
+function SetCatSize([string]$key) {
+    $i = [Array]::IndexOf($SizeKeys, $key); if ($i -lt 0) { $i = 0 }
+    $script:sizeKey = $SizeKeys[$i]
+    $script:CAT_SCALE = [float]$SizeScales[$i]
+    [Art]::CatScale = $script:CAT_SCALE
+    # hitbox meo (vuot ve / keo tha) + day bong bong (duoi bong bong chi xuong dau meo) phu thuoc kich thuoc
+    $script:CAT_HALF_W = [int](56 * $script:CAT_SCALE)
+    $script:CAT_TOP = $WIN_H - [int](118 * $script:CAT_SCALE)
+    $script:BUB_BOTTOM = $WIN_H - [int](124 * $script:CAT_SCALE)
+}
+SetCatSize 'small'
 $MARGIN = 60
 $K = if ($demo) { 4.0 } else { 1.0 }           # he so tang toc cho --demo
 $rng = New-Object System.Random
@@ -808,7 +823,21 @@ if (Test-Path $cfgPath) { try { $cfg = Get-Content $cfgPath -Raw -Encoding UTF8 
 $serverUrl = $env:CAT_SERVER_URL
 $serverToken = $env:CAT_SERVER_TOKEN
 $needSetup = -not $env:CAT_SERVER_URL
+if ($cfg -and $cfg.size) { SetCatSize ([string]$cfg.size) }
 if ($needSetup -and $cfg -and $cfg.url -and $cfg.token) { $serverUrl = [string]$cfg.url; $serverToken = [string]$cfg.token; $needSetup = $false }
+# Ma dinh danh may nay (sinh lan dau, luu trong config) gui kem de server gioi han rieng tung may:
+# nhieu may cung mang LAN ra Internet bang cung mot IP.
+function SaveCfgKey([string]$k, $v) {
+    $h = @{}
+    if (Test-Path $cfgPath) {
+        try { $o = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json; foreach ($p in $o.PSObject.Properties) { $h[$p.Name] = $p.Value } } catch { }
+    }
+    $h[$k] = $v
+    $null = New-Item -ItemType Directory -Force -Path $cfgDir
+    $h | ConvertTo-Json | Set-Content -Path $cfgPath -Encoding UTF8
+}
+$clientId = if ($cfg -and $cfg.id) { [string]$cfg.id } else { [guid]::NewGuid().ToString('N') }
+if (-not ($cfg -and $cfg.id)) { try { SaveCfgKey 'id' $clientId } catch { } }
 $http = New-Object System.Net.Http.HttpClient
 $http.Timeout = [TimeSpan]::FromSeconds(15)
 
@@ -882,7 +911,7 @@ function HideBubble { $S.bText = $null; $S.bRect = $null }
 function NewAiRequest([string]$url, [string]$token, [string]$title, [string]$event = 'periodic') {
     if ($title.Length -gt 200) { $title = $title.Substring(0, 200) }
     $d = Get-Date
-    $body = @{ weekday = $Weekdays[[int]$d.DayOfWeek]; time = $d.ToString('HH:mm'); window_title = $title; event = $event } | ConvertTo-Json -Compress
+    $body = @{ weekday = $Weekdays[[int]$d.DayOfWeek]; time = $d.ToString('HH:mm'); window_title = $title; event = $event; client_id = $clientId } | ConvertTo-Json -Compress
     $req = New-Object System.Net.Http.HttpRequestMessage ([System.Net.Http.HttpMethod]::Post), $url
     if ($token) { $req.Headers.Add('Authorization', "Bearer $token") }
     $req.Content = New-Object System.Net.Http.StringContent $body, ([System.Text.Encoding]::UTF8), 'application/json'
@@ -967,7 +996,7 @@ function OpenSettings {
     if (-not $res) { return }
     $script:serverUrl = $res.url; $script:serverToken = $res.token
     $null = New-Item -ItemType Directory -Force -Path $cfgDir
-    @{ url = $res.url; token = $res.token } | ConvertTo-Json | Set-Content -Path $cfgPath -Encoding UTF8
+    @{ url = $res.url; token = $res.token; size = $sizeKey; id = $clientId } | ConvertTo-Json | Set-Content -Path $cfgPath -Encoding UTF8
     $S.nextAi = (Now) + (Rnd 840 960)
     if ($res.line) { $S.greeted = $true; $S.aiLine = $res.line }
 }
@@ -1195,7 +1224,7 @@ function Render {
     $px = 0.0; $py = 0.0
     if ($S.ptr) {
         $px = [Math]::Max(-1, [Math]::Min(1, ($S.ptr.X - $S.x) / (300.0 * $SC)))
-        $py = [Math]::Max(-1, [Math]::Min(1, ($S.ptr.Y - ($S.y - 60 * $SC)) / (300.0 * $SC)))
+        $py = [Math]::Max(-1, [Math]::Min(1, ($S.ptr.Y - ($S.y - 60 * $CAT_SCALE * $SC)) / (300.0 * $SC)))
     }
     $prog = 0.0
     if ($pose -eq 'yawn') { $prog = [Math]::Min(1.0, $S.t / [Math]::Max([double]$S.dur, 0.01)) }
@@ -1264,6 +1293,15 @@ $form.Add_MouseUp({
     } else { Poke }
 })
 
+# Doi kich thuoc: cap nhat bien, dau tick trong menu, ghi vao config (giu nguyen url/token da luu), dat lai bong bong
+function SaveSize { SaveCfgKey 'size' $sizeKey }
+function ApplySize([string]$key) {
+    SetCatSize $key
+    foreach ($mi in $miSize.DropDownItems) { $mi.Checked = ($mi.Tag -eq $sizeKey) }
+    SaveSize
+    if ($S.bText) { LayoutBubble }
+}
+
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $miFeed = $menu.Items.Add('Cho ăn')
 $miSleep = $menu.Items.Add('Cho ngủ')
@@ -1276,6 +1314,14 @@ for ($ci = 0; $ci -lt 4; $ci++) {
     $it.Add_Click({ param($s2, $e2) $S.coat = [int]$s2.Tag })
 }
 $null = $menu.Items.Add($miColor)
+$miSize = New-Object System.Windows.Forms.ToolStripMenuItem 'Kích thước'
+for ($zi = 0; $zi -lt 3; $zi++) {
+    $it = $miSize.DropDownItems.Add($SizeNames[$zi])
+    $it.Tag = $SizeKeys[$zi]
+    $it.Checked = ($SizeKeys[$zi] -eq $sizeKey)
+    $it.Add_Click({ param($s2, $e2) ApplySize ([string]$s2.Tag) })
+}
+$null = $menu.Items.Add($miSize)
 $null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $miQuit = $menu.Items.Add('Thoát')
 $miFeed.Add_Click({
