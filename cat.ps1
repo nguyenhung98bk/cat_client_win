@@ -581,9 +581,9 @@ public static class Art
         }
     }
 
-    static void DrawSleep(Graphics g, Pal pal, double t)
+    static void DrawSleep(Graphics g, Pal pal, double t, bool starve)
     {
-        float br = (float)(Math.Sin(t * 1.6) * 1.3);
+        float br = (float)(Math.Sin(t * (starve ? 5.5 : 1.6)) * (starve ? 2.0 : 1.3));
         using (GraphicsPath body = Ell(0, -20, 45, 20 + br)) Shape(g, pal, body, pal.Body);
         if (!pal.Stripe.IsEmpty)
             foreach (int dx in new int[] { -22, -10, 2, 14 })
@@ -596,8 +596,59 @@ public static class Art
         Ears(g, pal, 0, 0, 0.95f, 0);
         using (GraphicsPath head = Ell(0, 0, 22, 18)) Shape(g, pal, head, pal.Head);
         ForeheadStripes(g, pal, 0, 0);
-        Face(g, pal, 0, 1, "sleep", 0, 0, 9.5f, 0, false);
+        if (starve) Face(g, pal, 0, 1, "yawn", 0, 0, 9.5f, (float)(0.55 + 0.45 * Math.Sin(t * 5.5)), false);   // mieng ha theo nhip keu
+        else Face(g, pal, 0, 1, "sleep", 0, 0, 9.5f, 0, false);
         g.Restore(st);
+    }
+
+    static void DrawFish(Graphics g, float x, float y, float s, float bite)
+    {
+        float k = s * (1f - 0.85f * bite);
+        if (k <= 0.02f) return;
+        GraphicsState st = g.Save();
+        g.TranslateTransform(x, y - 7 * k);
+        g.ScaleTransform(k, k);
+        Color ink = Color.FromArgb(31, 51, 77);
+        using (GraphicsPath tail = new GraphicsPath())
+        {
+            tail.AddPolygon(new PointF[] { new PointF(11, 0), new PointF(23, -8), new PointF(21, 0), new PointF(23, 8) });
+            Fill(g, Color.FromArgb(83, 151, 212), tail);
+            Stroke(g, ink, 1.6f, tail);
+        }
+        using (GraphicsPath body = Ell(0, 0, 15, 8)) { Fill(g, Color.FromArgb(92, 168, 235), body); Stroke(g, ink, 1.6f, body); }
+        using (GraphicsPath belly = Ell(-1, 3, 11, 3.6f)) Fill(g, Color.FromArgb(140, 255, 255, 255), belly);
+        using (GraphicsPath eye = Ell(-9, -2, 2.4f, 2.4f)) Fill(g, Color.White, eye);
+        using (GraphicsPath pup = Ell(-9.4f, -2, 1.1f, 1.1f)) Fill(g, Color.FromArgb(13, 13, 20), pup);
+        g.Restore(st);
+    }
+
+    static void DrawMouse(Graphics g, float x, float y, float s, int dir, double t, bool running)
+    {
+        float bob = running ? (float)(Math.Abs(Math.Sin(t * 20)) * 1.4 * s) : 0f;
+        GraphicsState st = g.Save();
+        g.TranslateTransform(x, y - 6 * s - bob);
+        g.ScaleTransform(dir * s, s);
+        Color ink = Color.FromArgb(64, 64, 77);
+        float w1 = (float)(Math.Sin(t * 14) * 3), w2 = (float)(Math.Sin(t * 14) * 4);
+        using (GraphicsPath tp = Bez(-11, 1, -20, 4 + w1, -24, -6, -31, -3 + w2)) Stroke(g, Color.FromArgb(217, 153, 166), 1.8f, tp);
+        using (GraphicsPath body = Ell(0, 0, 12, 6.6f)) { Fill(g, Color.FromArgb(168, 171, 184), body); Stroke(g, ink, 1.3f, body); }
+        using (GraphicsPath head = Ell(8, 1, 6.2f, 5)) { Fill(g, Color.FromArgb(179, 181, 194), head); Stroke(g, ink, 1.3f, head); }
+        using (GraphicsPath ear = Ell(5.5f, -5, 3.4f, 3.4f)) { Fill(g, Color.FromArgb(242, 179, 191), ear); Stroke(g, ink, 1.3f, ear); }
+        using (GraphicsPath nose = Ell(13.2f, 1.6f, 1.5f, 1.2f)) Fill(g, Color.FromArgb(242, 128, 153), nose);
+        using (GraphicsPath eye = Ell(9.5f, -0.8f, 1.2f, 1.2f)) Fill(g, Color.FromArgb(13, 13, 20), eye);
+        g.Restore(st);
+    }
+
+    // bong bong suy nghi co con ca (meo dang doi); (cx, cy) = tam bong bong lon, toa do logic cua so
+    static void DrawThought(Graphics g, float cx, float cy, double t)
+    {
+        cy += (float)(Math.Sin(t * 3.0) * 1.5);
+        Color fill = Color.FromArgb(247, 255, 251, 247), edge = Color.FromArgb(237, 140, 158);
+        float[][] dots = { new float[] { -20, 24, 2.4f }, new float[] { -14, 17, 3.6f } };
+        foreach (float[] d in dots)
+            using (GraphicsPath c = Ell(cx + d[0], cy + d[1], d[2], d[2])) { Fill(g, fill, c); Stroke(g, edge, 1.3f, c); }
+        using (GraphicsPath b = Ell(cx, cy, 24, 17)) { Fill(g, fill, b); Stroke(g, edge, 2.0f, b); }
+        DrawFish(g, cx - 1, cy + 11, 0.62f, 0f);
     }
 
     static void DrawHang(Graphics g, Pal pal, double t, string pose, float lx, float ly)
@@ -665,12 +716,12 @@ public static class Art
     {
         Pal pal = Pals[coat];
         if (pose != "carry" && pose != "fall" && pose != "jump")
-            using (GraphicsPath sh = Ell(0, -1, pose == "sleep" ? 48 : 40, 5)) Fill(g, Color.FromArgb(41, 0, 0, 0), sh);
+            using (GraphicsPath sh = Ell(0, -1, (pose == "sleep" || pose == "starve") ? 48 : 40, 5)) Fill(g, Color.FromArgb(41, 0, 0, 0), sh);
         GraphicsState st = g.Save();
         g.ScaleTransform(facing, 1);
         float flx = lx * facing;
         if (pose == "walk" || pose == "startle" || pose == "jump") DrawSide(g, pal, t, pose, flx, ly);
-        else if (pose == "sleep") DrawSleep(g, pal, t);
+        else if (pose == "sleep" || pose == "starve") DrawSleep(g, pal, t, pose == "starve");
         else if (pose == "carry" || pose == "fall") DrawHang(g, pal, t, pose, flx, ly);
         else DrawSit(g, pal, t, pose, flx, ly, prog);
         g.Restore(st);
@@ -705,18 +756,24 @@ public static class Art
 
     // Ve ca khung cua so (toa do logic WinW x WinH, nhan voi scale cho man hinh DPI cao).
     public static void Paint(Graphics g, float scale, string pose, double t, int coat, int facing,
-        float lx, float ly, double prog, double hop, string bubble, float bx, float by, float bw, float bh)
+        float lx, float ly, double prog, double hop, string bubble, float bx, float by, float bw, float bh,
+        float fishX, float fishY, float fishBite, float mouseX, float mouseY, int mouseDir, bool mouseRun,
+        bool thought, float thX, float thY)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         g.ResetTransform();
         g.Clear(Color.Transparent);
         g.ScaleTransform(scale, scale);
+        float fs = 0.75f + 0.55f * (float)Math.Pow(CatScale, 0.6);          // co ca / chuot theo co meo
+        if (fishBite >= 0f) DrawFish(g, fishX, fishY, fs, fishBite);
+        if (mouseDir != 0) DrawMouse(g, mouseX, mouseY, fs * 0.95f, mouseDir, t, mouseRun);
         GraphicsState st = g.Save();
         g.TranslateTransform(WinW / 2f, WinH - FeetPad - (float)hop);
         g.ScaleTransform(CatScale, CatScale);
         DrawCat(g, pose, t, coat, facing, lx, ly, prog);
         g.Restore(st);
+        if (thought) DrawThought(g, thX, thY, t);
         if (bubble != null)
         {
             float tail = Math.Min(Math.Max(WinW / 2f, bx + 16), bx + bw - 16);
@@ -727,7 +784,7 @@ public static class Art
     // --png: luoi tu the x mau long
     public static void RenderSheet(string path)
     {
-        string[] poses = { "walk", "sit", "lick", "yawn", "wag", "sleep", "startle", "carry", "fall", "jump", "happy" };
+        string[] poses = { "walk", "sit", "lick", "yawn", "wag", "sleep", "starve", "startle", "carry", "fall", "jump", "happy" };
         int cw = 150, ch = 140, W = cw * poses.Length, H = ch * Pals.Length + 110;
         using (Bitmap bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
         using (Graphics g = Graphics.FromImage(bmp))
@@ -747,6 +804,7 @@ public static class Art
                             g.DrawString(poses[i], f, Brushes.DarkSlateGray, i * cw + 8, 2);
                 }
             DrawBubble(g, "Lai code a. Tao doi. May thi ke.", 20, H - 100, 270, 48, 80);
+            DrawFish(g, 330, H - 60, 1.2f, 0f); DrawMouse(g, 400, H - 60, 1.2f, 1, 0.3, true); DrawThought(g, 500, H - 70, 0.0);
             bmp.Save(path, ImageFormat.Png);
         }
     }
@@ -790,6 +848,15 @@ function SetCatSize([string]$key) {
 }
 SetCatSize 'small'
 $MARGIN = 60
+# ---- doi / cho an / bat chuot (chi o client, khong goi server). Gia tri giong linux/cat_linux.py
+$HUNGRY_AT = 0.35                      # duoi muc nay meo bat dau keu doi an
+$HUNGRY_AFTER = 25 * 60                # no 100% -> bat dau doi sau ngan nay giay
+$BEG_FIRST = 60; $BEG_EVERY = @(100, 160)
+$FULL_SECS = $HUNGRY_AFTER / (1.0 - $HUNGRY_AT)    # no 100% -> doi meo (0%)
+$EAT_SECS = 3.2; $FISH_DROP_SECS = 1.5
+$FALL_GRAVITY = 600.0; $FALL_MAX_V = 320.0         # tha meo ra: roi nhe nhang (cu: 1900)
+$MOUSE_SPEED = 125.0; $HUNT_SPEED = 175.0; $MOUSE_RANGE = 135.0; $MOUSE_FOOD = 0.5
+$MEOWS = @('Meo!', 'Meooo~', 'Meo meo!', 'Mrrr...')
 $K = if ($demo) { 4.0 } else { 1.0 }           # he so tang toc cho --demo
 $rng = New-Object System.Random
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -811,6 +878,7 @@ $S = @{
     bText = $null; bUntil = 0.0; bRect = $null
     recent = New-Object System.Collections.Generic.List[string]
     aiLine = $null; aiTask = $null; nextAi = 0.0; greeted = $false
+    food = $null; mouse = $null; feedPhase = 'go'; huntPhase = 'chase'; fedAt = 0.0; mice = 0; begUntil = 0.0; nextBeg = 0.0
     muted = $false; coat = 0; clock = 0.0; press = $null
     last = 0.0; interval = 40; hitOn = $null; lastTop = 0.0; lastPos = $null
 }
@@ -852,6 +920,7 @@ function NormalizeUrl([string]$u) {
 if ($serverUrl) { $serverUrl = NormalizeUrl $serverUrl }
 
 function Now { $sw.Elapsed.TotalSeconds }
+function EpochNow { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0 }
 function Rnd([double]$a, [double]$b) { ($a + $rng.NextDouble() * ($b - $a)) / $K }   # khoang thoi gian, co tang toc
 function RndRaw([double]$a, [double]$b) { $a + $rng.NextDouble() * ($b - $a) }
 function Pick($arr) { $arr[$rng.Next(0, @($arr).Count)] }
@@ -864,6 +933,11 @@ function WPick($names, $weights) {
 function Area([double]$x, [double]$y) {
     [System.Windows.Forms.Screen]::FromPoint((New-Object System.Drawing.Point ([int]$x), ([int]($y - 20)))).WorkingArea
 }
+# do no luu bang thoi diem an cuoi (epoch, config 'fed') + so chuot da bat ('mice')
+$S.fedAt = EpochNow
+if ($cfg -and $cfg.fed -and [double]$cfg.fed -le $S.fedAt) { $S.fedAt = [double]$cfg.fed } else { try { SaveCfgKey 'fed' $S.fedAt } catch { } }
+if ($cfg -and $cfg.mice) { $S.mice = [int]$cfg.mice }
+$S.nextBeg = $sw.Elapsed.TotalSeconds + $BEG_FIRST / $K
 function FloorY { $a = Area $S.x $S.y; [double]($a.Y + $a.Height) }
 
 # ---------------------------------------------------------------- cua so
@@ -996,7 +1070,7 @@ function OpenSettings {
     if (-not $res) { return }
     $script:serverUrl = $res.url; $script:serverToken = $res.token
     $null = New-Item -ItemType Directory -Force -Path $cfgDir
-    @{ url = $res.url; token = $res.token; size = $sizeKey; id = $clientId } | ConvertTo-Json | Set-Content -Path $cfgPath -Encoding UTF8
+    SaveCfgKey 'url' $res.url; SaveCfgKey 'token' $res.token; SaveCfgKey 'size' $sizeKey     # SaveCfgKey giu nguyen id / fed / mice
     $S.nextAi = (Now) + (Rnd 840 960)
     if ($res.line) { $S.greeted = $true; $S.aiLine = $res.line }
 }
@@ -1083,7 +1157,105 @@ function StartJump($w) {
     $S.dir = if ($tx -gt $S.x) { 1 } else { -1 }
     Enter 'jump'
 }
+function Fullness { [Math]::Max(0.0, [Math]::Min(1.0, 1.0 - ((EpochNow) - $S.fedAt) / ($FULL_SECS / $K))) }
+function Beg([double]$now) {
+    $S.nextBeg = $now + (Rnd $BEG_EVERY[0] $BEG_EVERY[1])
+    $S.begUntil = $now + 10.0 / [Math]::Sqrt($K)
+    Say (Pick $MEOWS) (2.4 / [Math]::Sqrt($K))
+}
+function BumpFullness([double]$delta) {
+    $new = [Math]::Min(1.0, (Fullness) + $delta)
+    $S.fedAt = (EpochNow) - (1.0 - $new) * ($FULL_SECS / $K)
+    $S.begUntil = 0.0; $S.nextBeg = (Now) + $BEG_FIRST / $K
+}
+function StartFeed {
+    $S.feedPhase = 'go'
+    $S.dir = if ($S.food.x -ge $S.x) { 1 } else { -1 }
+    Enter 'feed'
+}
+function FinishEating {
+    $S.food = $null
+    $S.fedAt = EpochNow
+    $S.begUntil = 0.0; $S.nextBeg = (Now) + $BEG_FIRST / $K
+    try { SaveCfgKey 'fed' $S.fedAt } catch { }
+    Enter 'happy' (3.0 / [Math]::Sqrt($K))
+}
+function StartHunt {
+    $S.huntPhase = 'chase'
+    $S.dir = if ($S.mouse.x -ge $S.x) { 1 } else { -1 }
+    Enter 'hunt'
+}
+# tha con ca xuong san gan meo; meo tu chay toi an
+function MenuFeed {
+    if ($S.state -eq 'carry') { return }
+    $b = Bounds; $lo = $b[0]; $hi = $b[1]
+    $fx = $S.x
+    for ($n = 0; $n -lt 12; $n++) {
+        $sgn = if ($rng.NextDouble() -lt 0.5) { -1 } else { 1 }
+        $fx = $S.x + $sgn * (RndRaw 90 140) * $SC
+        if ($fx -ge $lo -and $fx -le $hi) { break }
+    }
+    $fx = [Math]::Max($lo, [Math]::Min($hi, $fx))
+    $S.food = @{ x = [double]$fx; born = (Now); bite = 0.0 }
+    $S.lastMove = Now
+    if (@('walk', 'sit', 'happy', 'chase', 'sleep', 'feed', 'starve') -contains $S.state) { StartFeed }   # trang thai khac: an sau khi xong
+}
+# tha con chuot chay tren san; meo tu ruot va vo
+function MenuMouse {
+    if ($null -ne $S.mouse -or $S.state -eq 'carry') { return }
+    $b = Bounds; $lo = $b[0]; $hi = $b[1]
+    $side = -$S.dir
+    $mx = $S.x + $side * (RndRaw 100 ($MOUSE_RANGE - 10)) * $SC
+    if ($mx -lt $lo -or $mx -gt $hi) {
+        $side = -$side
+        $mx = [Math]::Max($lo, [Math]::Min($hi, $S.x + $side * (RndRaw 100 ($MOUSE_RANGE - 10)) * $SC))
+    }
+    $S.mouse = @{ x = [double]$mx; dir = [int]$side; born = (Now); pause = 0.0; pauseT = 0.0 }
+    $S.lastMove = Now
+    if (@('walk', 'sit', 'happy', 'chase', 'sleep', 'starve') -contains $S.state -and $null -eq $S.food) { StartHunt }
+}
+function HuntStep([double]$dt, [double]$now, [double]$lo, [double]$hi) {
+    $m = $S.mouse
+    if ($null -eq $m -and $S.huntPhase -ne 'eat') { EnterSit; return }   # (pha eat: chuot da bi bat nen khong con nua)
+    if ($S.huntPhase -eq 'chase') {
+        $mdx = $m.x - $S.x
+        if (($now - $m.born) -gt 0.3) {                                  # chuot da cham dat
+            $m.pauseT -= $dt
+            if ($m.pause -gt 0) { $m.pause -= $dt }                      # chuot khung lai mot nhip
+            else {
+                $m.dir = if ($mdx -ge 0) { 1 } else { -1 }                # chay tron khoi meo
+                $nx = $m.x + $m.dir * $MOUSE_SPEED * $SC * $dt
+                $limLo = [Math]::Max($lo, $S.x - $MOUSE_RANGE * $SC); $limHi = [Math]::Min($hi, $S.x + $MOUSE_RANGE * $SC)
+                $m.x = [Math]::Max($limLo, [Math]::Min($limHi, $nx))
+                if ($m.pauseT -le 0) {
+                    $m.pauseT = RndRaw 0.8 2.0
+                    if ($rng.NextDouble() -lt 0.55) { $m.pause = RndRaw 0.2 0.4 }
+                }
+            }
+            $S.dir = if ($mdx -ge 0) { 1 } else { -1 }
+            $S.x = [Math]::Max($lo, [Math]::Min($hi, $S.x + $S.dir * $HUNT_SPEED * $SC * $dt))
+        }
+        if ([Math]::Abs($m.x - $S.x) -lt 26 * $SC) { $S.huntPhase = 'pounce'; $S.t = 0.0 }
+        elseif ($S.t -gt 14) { $S.mouse = $null; EnterSit }               # chuot chui vao hang mat
+    } elseif ($S.huntPhase -eq 'pounce') {
+        $S.hop = [Math]::Max(0.0, [Math]::Sin([Math]::PI * [Math]::Min($S.t / 0.4, 1.0))) * 22
+        if ($S.t -gt 0.4) {
+            $S.mouse = $null; $S.huntPhase = 'eat'; $S.t = 0.0; $S.hop = 0.0
+            Say 'Chít!' (1.2 / [Math]::Sqrt($K))
+        }
+    } else {
+        if ($S.t -gt 2.4) {
+            $S.mice = [int]$S.mice + 1
+            BumpFullness $MOUSE_FOOD
+            try { SaveCfgKey 'mice' $S.mice; SaveCfgKey 'fed' $S.fedAt } catch { }
+            Enter 'happy' (2.5 / [Math]::Sqrt($K))
+        }
+    }
+}
 function PickNext([double]$now) {
+    if ($null -ne $S.food) { StartFeed; return }                     # con ca tren san -> di an
+    if ($null -ne $S.mouse) { StartHunt; return }                    # co chuot -> ruot
+    if ((Fullness) -le 0.0) { Enter 'starve'; $S.nextBeg = $now; return }   # doi meo ma chua co gi an -> nam xuong keu
     $names = @('walk', 'sit'); $wts = @(40, 32)
     $grounded = ($null -eq $S.surf)
     if ($S.ptr -and [Math]::Abs($S.ptr.X - $S.x) -gt 160 * $SC) { $names += 'chase'; $wts += 12 }
@@ -1118,7 +1290,7 @@ function FollowSurface([double]$now) {
 }
 function FallStep([double]$dt) {
     $old = $S.y
-    $S.vy += 1900.0 * $SC * $dt
+    $S.vy = [Math]::Min($FALL_MAX_V * $SC, $S.vy + $FALL_GRAVITY * $SC * $dt)      # roi cham, co van toc toi da
     $S.y += $S.vy * $dt
     $floor = FloorY
     foreach ($w in $S.surfs) {                                   # dap xuong mep cua so neu roi ngang qua
@@ -1152,8 +1324,35 @@ function Update([double]$dt, [double]$now) {
     if (($st -eq 'walk' -or $st -eq 'sit') -and ($now - $S.lastMove) -gt $S.idleSleep -and $null -eq $S.surf) {
         Enter 'sleep'; return
     }
+    if ($null -eq $S.food -and $null -eq $S.mouse -and @('walk', 'sit', 'happy', 'chase') -contains $st) {
+        $f = Fullness
+        if ($now -ge $S.nextBeg -and $f -lt $HUNGRY_AT) { Beg $now }
+        if ($f -le 0.0) { Enter 'starve'; $S.nextBeg = $now; return }   # no ve 0: nam xuong keu doi
+    }
     $b = Bounds; $lo = $b[0]; $hi = $b[1]
     switch ($st) {
+        'starve' {
+            if ((Fullness) -gt 0.0) { EnterSit }
+            elseif ($now -ge $S.nextBeg) { $S.nextBeg = $now + (Rnd 3 5); Say (Pick $MEOWS) (2.2 / [Math]::Sqrt($K)) }
+        }
+        'feed' {
+            if ($null -eq $S.food) { EnterSit }
+            elseif ($S.feedPhase -eq 'go') {
+                $dx = $S.food.x - $S.x
+                if (($now - $S.food.born) -lt $FISH_DROP_SECS) { }          # ca con dang roi
+                elseif ([Math]::Abs($dx) -gt (30 + 30 * $CAT_SCALE) * $SC -and $S.t -lt 12) {
+                    $S.dir = if ($dx -gt 0) { 1 } else { -1 }
+                    $S.x = [Math]::Max($lo, [Math]::Min($hi, $S.x + $S.dir * 110 * $SC * $dt))
+                } else {
+                    $S.feedPhase = 'eat'; $S.t = 0.0
+                    $S.dir = if ($dx -gt 0) { 1 } else { -1 }
+                }
+            } else {
+                $S.food.bite = [Math]::Min(1.0, $S.t / $EAT_SECS)
+                if ($S.t -gt $EAT_SECS) { FinishEating }
+            }
+        }
+        'hunt' { HuntStep $dt $now $lo $hi }
         'walk' {
             $S.x += $S.dir * $S.speed * $dt
             if ($S.x -lt $lo -or $S.x -gt $hi) { $S.x = [Math]::Max($lo, [Math]::Min($hi, $S.x)); $S.dir = -$S.dir }
@@ -1181,13 +1380,15 @@ function Update([double]$dt, [double]$now) {
         'fall' { FallStep $dt }
         'jump' { JumpStep }
     }
-    if ($S.surf -and @('walk', 'sit', 'chase', 'happy') -contains $S.state) { FollowSurface $now }
+    if ($S.surf -and @('walk', 'sit', 'chase', 'happy', 'feed', 'hunt', 'starve') -contains $S.state) { FollowSurface $now }
 }
 
 # ---------------------------------------------------------------- ve + click-through
 function PoseName {
     switch ($S.state) {
         'chase' { 'walk' } 'walk' { 'walk' } 'sit' { $S.sit } 'happy' { 'happy' }
+        'feed' { if ($S.feedPhase -eq 'go') { 'walk' } else { 'lick' } }
+        'hunt' { if ($S.huntPhase -eq 'chase') { 'walk' } elseif ($S.huntPhase -eq 'pounce') { 'jump' } else { 'lick' } }
         default { $S.state }
     }
 }
@@ -1230,8 +1431,33 @@ function Render {
     if ($pose -eq 'yawn') { $prog = [Math]::Min(1.0, $S.t / [Math]::Max([double]$S.dur, 0.01)) }
     $bt = $null; $bx = 0; $by = 0; $bw = 0; $bh = 0
     if ($S.bText -and $S.bRect) { $bt = $S.bText; $bx = $S.bRect[0]; $by = $S.bRect[1]; $bw = $S.bRect[2]; $bh = $S.bRect[3] }
+    $fishX = 0.0; $fishY = 0.0; $fishBite = -1.0
+    if ($null -ne $S.food) {                                       # ca roi deu, cham, lac lu nhu la
+        $u = [Math]::Min(1.0, ((Now) - $S.food.born) / $FISH_DROP_SECS)
+        $fishY = $WIN_H - $FEET_PAD - (1 - $u) * 120
+        $fishX = ($S.food.x - $S.x) / $SC + $WIN_W / 2 + [Math]::Sin($u * 9) * 7 * (1 - $u)
+        $fishBite = $S.food.bite
+    }
+    $mx = 0.0; $my = 0.0; $mdir = 0; $mrun = $false
+    if ($null -ne $S.mouse) {
+        $m = $S.mouse
+        $u = [Math]::Min(1.0, ((Now) - $m.born) / 0.3)
+        $mx = ($m.x - $S.x) / $SC + $WIN_W / 2
+        $my = $WIN_H - $FEET_PAD - [Math]::Pow(1 - $u, 2) * 70
+        $mdir = [int]$m.dir; $mrun = ($m.pause -le 0)
+    }
+    $th = $false; $thx = 0.0; $thy = 0.0
+    $lying = ($S.state -eq 'starve')
+    if ($null -eq $bt -and ($lying -or ((Now) -lt $S.begUntil -and @('sit', 'walk', 'happy', 'chase') -contains $S.state))) {
+        $th = $true
+        $off = if ($lying) { 62.0 } else { 112.0 }
+        $thx = $WIN_W / 2 + 38 * $CAT_SCALE + 24
+        $thy = $WIN_H - $FEET_PAD - $S.hop - $off * $CAT_SCALE - 14
+    }
     [Art]::Paint($gfx, [single]$SC, $pose, $S.clock, $S.coat, $S.dir, [single]$px, [single]$py, $prog, $S.hop, $bt,
-        [single]$bx, [single]$by, [single]$bw, [single]$bh)
+        [single]$bx, [single]$by, [single]$bw, [single]$bh,
+        [single]$fishX, [single]$fishY, [single]$fishBite, [single]$mx, [single]$my, [int]$mdir, [bool]$mrun,
+        [bool]$th, [single]$thx, [single]$thy)
     $o = WinOrigin
     [Native]::Present($form.Handle, $bmp, $o[0], $o[1])
 }
@@ -1303,7 +1529,9 @@ function ApplySize([string]$key) {
 }
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
+$miStat = $menu.Items.Add('Độ no'); $miStat.Enabled = $false
 $miFeed = $menu.Items.Add('Cho ăn')
+$miMouse = $menu.Items.Add('Thả chuột')
 $miSleep = $menu.Items.Add('Cho ngủ')
 $miMute = $menu.Items.Add('Im đi')
 $miSettings = $menu.Items.Add('Cài đặt server...')
@@ -1324,9 +1552,9 @@ for ($zi = 0; $zi -lt 3; $zi++) {
 $null = $menu.Items.Add($miSize)
 $null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $miQuit = $menu.Items.Add('Thoát')
-$miFeed.Add_Click({
-    Enter 'happy' (4.0 / [Math]::Sqrt($K)); $S.lastMove = Now
-})
+$menu.Add_Opening({ $miStat.Text = ('Độ no: {0}% · Đã bắt {1} chuột' -f [int][Math]::Round((Fullness) * 100), $S.mice) })
+$miFeed.Add_Click({ MenuFeed })
+$miMouse.Add_Click({ MenuMouse })
 $miSleep.Add_Click({
     if ($S.surf) { return }
     Enter 'sleep'; $S.sleepLock = (Now) + 15.0 / $K          # bo qua chuot mot luc
