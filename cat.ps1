@@ -219,7 +219,10 @@ public static class Art
         tam.Inner = Hx("#ffa5b5"); tam.Leg = tam.Fur; tam.Tail = orange; tam.Stripe = Color.Empty; tam.Eye = Hx("#d9a020");
         tam.Body = new Patch[] { new Patch(orange, .25f, .30f, .30f), new Patch(blk, .80f, .25f, .26f), new Patch(orange, .60f, .95f, .22f) };
         tam.Head = new Patch[] { new Patch(blk, .08f, .12f, .34f), new Patch(orange, .95f, .20f, .30f) };
-        Pals = new Pal[] { cam, den, xam, tam };
+        Pal vang = new Pal(); vang.Name = "Vang";
+        vang.Fur = Hx("#f8d65c"); vang.Shade = Hx("#e2b73a"); vang.Belly = Hx("#fff4c9"); vang.Line = Hx("#6b4a12");
+        vang.Inner = Hx("#ffa5b5"); vang.Leg = vang.Fur; vang.Tail = vang.Fur; vang.Stripe = vang.Shade; vang.Eye = Hx("#6cb04a");
+        Pals = new Pal[] { cam, den, xam, tam, vang };
     }
 
     // ---- tien ich ve
@@ -557,7 +560,7 @@ public static class Art
         using (GraphicsPath belly = Ell(0, -26, 13.5f, 19)) Fill(g, pal.Belly, belly);
         for (int s = -1; s <= 1; s += 2)
         {
-            if (pose == "lick" && s == 1) continue;
+            if ((pose == "lick" || pose == "scratch") && s == 1) continue;
             using (GraphicsPath l = Seg(s * 9, -30, s * 9, -8)) Tube(g, pal, l, 9.5f, pal.Leg);
             Paw(g, pal, s * 9, -6.5f, 8, 6);
         }
@@ -570,6 +573,7 @@ public static class Art
         string mood = "normal";
         if (pose == "sit" || pose == "wag") mood = blink ? "blink" : "normal";
         else if (pose == "lick" || pose == "yawn" || pose == "happy") mood = pose;
+        else if (pose == "scratch") mood = "grumpy";
         float op = pose == "yawn" ? (float)Math.Sin(Math.Min(1.0, prog) * Math.PI) : 0f;
         Face(g, pal, 0, hy + 1, mood, lx, ly, 11.5f, op, pose == "lick");
         g.Restore(hst);
@@ -578,6 +582,13 @@ public static class Art
             float py = hy + 16 + (float)(Math.Sin(t * 7) * 3);
             using (GraphicsPath l = Seg(15, -30, 9, py + 2)) Tube(g, pal, l, 9.5f, pal.Leg);
             Paw(g, pal, 8, py, 7.5f, 7);
+        }
+        if (pose == "scratch")                                    // gio chan len cao lien tuc
+        {
+            float k = (float)Math.Abs(Math.Sin(Math.PI * prog * 2));
+            float px = 14 + 30 * k, py2 = -58 + 12 * k;
+            using (GraphicsPath l = Seg(15, -30, px - 2, py2 + 2)) Tube(g, pal, l, 9.5f, pal.Leg);
+            Paw(g, pal, px, py2, 8, 7.5f);
         }
     }
 
@@ -711,13 +722,129 @@ public static class Art
         }
     }
 
-    // Goc toa do (0,0) = giua hai chan, y am la huong len.
+    // Dem tron det cho meo nam (ve duoi meo)
+    static void DrawCushion(Graphics g)
+    {
+        Color ink = Hx("#4a6f9e");
+        using (GraphicsPath c = Ell(0, -8, 62, 9.5f)) { Fill(g, Hx("#8fb8e8"), c); Stroke(g, ink, 2f, c); }
+        using (GraphicsPath hl = Ell(-10, -12, 38, 3.8f)) Fill(g, Color.FromArgb(97, 255, 255, 255), hl);
+        foreach (int dx in new int[] { -56, 56 })
+            using (GraphicsPath b = Ell(dx, -8, 3.2f, 3.2f)) Fill(g, Hx("#e8707f"), b);
+    }
+
+    // Dam bui hai meo danh nhau: khoi xoay vong + sao vang + dau gian do. cx = tam (theo huong meo nhin)
+    static void DrawFightCloud(Graphics g, double t, float cx)
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            double a = t * 9 + i * 1.9;
+            float x = cx + (float)Math.Cos(a) * 15, y = -34 + (float)Math.Sin(a * 1.3) * 11;
+            float r = 11 + 3 * (float)Math.Sin(t * 12 + i);
+            using (GraphicsPath c = Ell(x, y, r, r * 0.85f))
+            {
+                Fill(g, Color.FromArgb(237, 247, 247, 250), c);
+                Stroke(g, Color.FromArgb(173, 179, 199), 1.6f, c);
+            }
+        }
+        for (int i = 0; i < 3; i++)                                   // sao lap lanh
+        {
+            double a = t * 7 + i * 2.1;
+            float x = cx + (float)Math.Cos(a) * 28, y = -42 + (float)Math.Sin(a) * 20;
+            Color gold = Color.FromArgb(255, 199, 31);
+            Line(g, gold, 2.4f, x - 5, y, x + 5, y);
+            Line(g, gold, 2.4f, x, y - 5, x, y + 5);
+            Line(g, gold, 2.4f, x - 3.5f, y - 3.5f, x + 3.5f, y + 3.5f);
+            Line(g, gold, 2.4f, x - 3.5f, y + 3.5f, x + 3.5f, y - 3.5f);
+        }
+        float ax = cx + 2, ay = -66 + (float)Math.Sin(t * 14) * 2;      // dau gian
+        Color red = Color.FromArgb(224, 38, 38);
+        Line(g, red, 2.4f, ax - 2, ay - 2, ax - 7, ay - 7);
+        Line(g, red, 2.4f, ax + 2, ay - 2, ax + 7, ay - 7);
+        Line(g, red, 2.4f, ax - 2, ay + 2, ax - 7, ay + 7);
+        Line(g, red, 2.4f, ax + 2, ay + 2, ax + 7, ay + 7);
+    }
+
+    // ---- nha meo (goc toa do thiet ke HouseW x HouseH, mat dat o y = HouseH)
+    public const float HouseW = 220f, HouseH = 170f;
+    static GraphicsPath DoorPath(float bottomInset)
+    {
+        float W = HouseW, H = HouseH;
+        GraphicsPath p = new GraphicsPath();
+        p.AddLine(W / 2 - 32, H - bottomInset, W / 2 - 32, 128);
+        p.AddArc(W / 2 - 32, 96, 64, 64, 180, 180);
+        p.AddLine(W / 2 + 32, 128, W / 2 + 32, H - bottomInset);
+        p.CloseFigure();
+        return p;
+    }
+    static void DrawHouse(Graphics g)
+    {
+        float W = HouseW, H = HouseH;
+        Color ink = Hx("#7a4a22");
+        using (GraphicsPath sh = Ell(W / 2, H - 3, 104, 6)) Fill(g, Color.FromArgb(41, 0, 0, 0), sh);
+        using (GraphicsPath wall = new GraphicsPath())
+        {
+            wall.AddRectangle(new RectangleF(24, 80, W - 48, H - 84));
+            Fill(g, Hx("#f7e3c0"), wall); Stroke(g, ink, 3f, wall);
+        }
+        foreach (float y in new float[] { 104, 128, 152 }) Line(g, Hx("#e8cfa3"), 1.6f, 26, y, W - 26, y);
+        using (GraphicsPath roof = new GraphicsPath())
+        {
+            roof.AddPolygon(new PointF[] { P(8, 88), P(W / 2, 12), P(W - 8, 88) });
+            Fill(g, Hx("#d9604c"), roof); Stroke(g, Hx("#7a2f24"), 3.5f, roof);
+        }
+        foreach (float k in new float[] { 0.3f, 0.6f })
+        {
+            float y = 88 - 76 * k, dx = (W / 2 - 8) * k;
+            Line(g, Hx("#bb4a39"), 2f, 8 + dx, y, W - 8 - dx, y);
+        }
+        using (GraphicsPath win = Ell(W / 2, 56, 11, 11)) { Fill(g, Hx("#fff3c4"), win); Stroke(g, ink, 2.5f, win); }
+        using (GraphicsPath door = DoorPath(4)) { Fill(g, Hx("#4a2f1c"), door); Stroke(g, ink, 3f, door); }
+        using (GraphicsPath glow = Ell(W / 2, H - 14, 24, 7)) Fill(g, Hx("#7a5230"), glow);
+    }
+    // Meo dang o trong nha: ngoi trong khung cua (cat theo cua vom)
+    static void DrawResidents(Graphics g, int[] coats, double t)
+    {
+        if (coats == null || coats.Length == 0) return;
+        GraphicsState st = g.Save();
+        using (GraphicsPath door = DoorPath(6)) g.SetClip(door, CombineMode.Intersect);
+        int n = coats.Length;
+        for (int i = 0; i < n; i++)
+        {
+            GraphicsState s2 = g.Save();
+            g.TranslateTransform(HouseW / 2 + (i - (n - 1) / 2f) * 20, HouseH - 6);
+            g.ScaleTransform(0.62f, 0.62f);
+            DrawCat(g, "sit", t + i * 1.3, coats[i], 1, 0f, 0f, 0.0, false);
+            g.Restore(s2);
+        }
+        g.Restore(st);
+    }
+    // Ve ca cua so nha (toa do logic nhan scale cho DPI, roi nhan CatScale cho kich thuoc)
+    public static void PaintHouse(Graphics g, float scale, int[] residents, double t)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        g.ResetTransform();
+        g.Clear(Color.Transparent);
+        g.ScaleTransform(scale * CatScale, scale * CatScale);
+        DrawHouse(g);
+        DrawResidents(g, residents, t);
+    }
+
     public static void DrawCat(Graphics g, string pose, double t, int coat, int facing, float lx, float ly, double prog)
+    {
+        DrawCat(g, pose, t, coat, facing, lx, ly, prog, false);
+    }
+
+    // Goc toa do (0,0) = giua hai chan, y am la huong len.
+    public static void DrawCat(Graphics g, string pose, double t, int coat, int facing, float lx, float ly, double prog, bool cushion)
     {
         Pal pal = Pals[coat];
         if (pose != "carry" && pose != "fall" && pose != "jump")
             using (GraphicsPath sh = Ell(0, -1, (pose == "sleep" || pose == "starve") ? 48 : 40, 5)) Fill(g, Color.FromArgb(41, 0, 0, 0), sh);
+        bool onCushion = cushion && pose == "sleep";
+        if (onCushion) DrawCushion(g);
         GraphicsState st = g.Save();
+        if (onCushion) g.TranslateTransform(0, -8);                // meo nam len dem
         g.ScaleTransform(facing, 1);
         float flx = lx * facing;
         if (pose == "walk" || pose == "startle" || pose == "jump") DrawSide(g, pal, t, pose, flx, ly);
@@ -725,6 +852,7 @@ public static class Art
         else if (pose == "carry" || pose == "fall") DrawHang(g, pal, t, pose, flx, ly);
         else DrawSit(g, pal, t, pose, flx, ly, prog);
         g.Restore(st);
+        if (pose == "scratch") DrawFightCloud(g, t, facing * (35 + 5 / CatScale));
         Overlays(g, pose, t);
     }
 
@@ -757,7 +885,7 @@ public static class Art
     // Ve ca khung cua so (toa do logic WinW x WinH, nhan voi scale cho man hinh DPI cao).
     public static void Paint(Graphics g, float scale, string pose, double t, int coat, int facing,
         float lx, float ly, double prog, double hop, string bubble, float bx, float by, float bw, float bh,
-        float fishX, float fishY, float fishBite, float mouseX, float mouseY, int mouseDir, bool mouseRun,
+        bool cushion, float fishX, float fishY, float fishBite, float mouseX, float mouseY, int mouseDir, bool mouseRun,
         bool thought, float thX, float thY)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -771,10 +899,10 @@ public static class Art
         GraphicsState st = g.Save();
         g.TranslateTransform(WinW / 2f, WinH - FeetPad - (float)hop);
         g.ScaleTransform(CatScale, CatScale);
-        DrawCat(g, pose, t, coat, facing, lx, ly, prog);
+        DrawCat(g, pose, t, coat, facing, lx, ly, prog, cushion);
         g.Restore(st);
         if (thought) DrawThought(g, thX, thY, t);
-        if (bubble != null)
+        if (!String.IsNullOrEmpty(bubble) && bw > 1f)              // chi ve khi that su co chu (tranh bong bong rong o goc 0,0)
         {
             float tail = Math.Min(Math.Max(WinW / 2f, bx + 16), bx + bw - 16);
             DrawBubble(g, bubble, bx, by, bw, bh, tail);
@@ -784,7 +912,7 @@ public static class Art
     // --png: luoi tu the x mau long
     public static void RenderSheet(string path)
     {
-        string[] poses = { "walk", "sit", "lick", "yawn", "wag", "sleep", "starve", "startle", "carry", "fall", "jump", "happy" };
+        string[] poses = { "walk", "sit", "lick", "yawn", "wag", "sleep", "starve", "startle", "carry", "fall", "jump", "happy", "scratch" };
         int cw = 150, ch = 140, W = cw * poses.Length, H = ch * Pals.Length + 110;
         using (Bitmap bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb))
         using (Graphics g = Graphics.FromImage(bmp))
@@ -804,6 +932,13 @@ public static class Art
                             g.DrawString(poses[i], f, Brushes.DarkSlateGray, i * cw + 8, 2);
                 }
             DrawBubble(g, "Lai code a. Tao doi. May thi ke.", 20, H - 100, 270, 48, 80);
+            GraphicsState hs = g.Save();                               // dem + nha meo
+            g.TranslateTransform(W - 560, H - 20); DrawCat(g, "sleep", 1.0, 4, 1, 0f, 0f, 0.0, true);
+            g.Restore(hs);
+            hs = g.Save();
+            g.TranslateTransform(W - 340, H - 20 - HouseH * 0.8f); g.ScaleTransform(0.8f, 0.8f);
+            DrawHouse(g); DrawResidents(g, new int[] { 1, 4 }, 0.5);
+            g.Restore(hs);
             DrawFish(g, 330, H - 60, 1.2f, 0f); DrawMouse(g, 400, H - 60, 1.2f, 1, 0.3, true); DrawThought(g, 500, H - 70, 0.0);
             bmp.Save(path, ImageFormat.Png);
         }
@@ -850,7 +985,7 @@ SetCatSize 'small'
 $MARGIN = 60
 # ---- doi / cho an / bat chuot (chi o client, khong goi server). Gia tri giong linux/cat_linux.py
 $HUNGRY_AT = 0.35                      # duoi muc nay meo bat dau keu doi an
-$HUNGRY_AFTER = 25 * 60                # no 100% -> bat dau doi sau ngan nay giay
+$HUNGRY_AFTER = 60 * 60                # no 100% -> bat dau doi sau ngan nay giay
 $BEG_FIRST = 60; $BEG_EVERY = @(100, 160)
 $FULL_SECS = $HUNGRY_AFTER / (1.0 - $HUNGRY_AT)    # no 100% -> doi meo (0%)
 $EAT_SECS = 3.2; $FISH_DROP_SECS = 1.5
@@ -863,25 +998,36 @@ $sw = [System.Diagnostics.Stopwatch]::StartNew()
 $errLog = Join-Path $env:TEMP 'cat-error.log'
 
 $Weekdays = @('Chủ nhật', 'thứ Hai', 'thứ Ba', 'thứ Tư', 'thứ Năm', 'thứ Sáu', 'thứ Bảy')   # theo [DayOfWeek]
-$CoatNames = @('Cam', 'Đen', 'Xám', 'Tam thể')
+$CoatNames = @('Cam', 'Đen', 'Xám', 'Tam thể', 'Vàng')
 
 # ---------------------------------------------------------------- trang thai
 # $S: toan bo trang thai trong mot hashtable (tranh rac rui pham vi bien trong handler)
-$S = @{
-    x = 400.0; y = 400.0; vy = 0.0; dir = 1; speed = 55.0
-    state = 'sit'; t = 0.0; dur = 2.0; sit = 'sit'
-    surf = $null; perchUntil = 0.0; surfs = @(); lastSurfPoll = 0.0; noLand = 0L
-    jump = $null; hop = 0.0
-    pokes = New-Object System.Collections.Generic.List[double]
-    pets = New-Object System.Collections.Generic.List[double]
-    ptr = $null; lastPtr = $null; lastMove = 0.0; idleSleep = 60.0 / $K; sleepLock = 0.0
-    bText = $null; bUntil = 0.0; bRect = $null
-    recent = New-Object System.Collections.Generic.List[string]
-    aiLine = $null; aiTask = $null; nextAi = 0.0; greeted = $false
-    food = $null; mouse = $null; feedPhase = 'go'; huntPhase = 'chase'; fedAt = 0.0; mice = 0; begUntil = 0.0; nextBeg = 0.0
-    muted = $false; coat = 0; clock = 0.0; press = $null
-    last = 0.0; interval = 40; hitOn = $null; lastTop = 0.0; lastPos = $null
+function NewState([int]$coat, [bool]$primary) {
+    @{
+        x = 400.0; y = 400.0; vy = 0.0; dir = 1; speed = 55.0
+        state = 'sit'; t = 0.0; dur = 2.0; sit = 'sit'
+        surf = $null; perchUntil = 0.0; surfs = @(); lastSurfPoll = 0.0; noLand = 0L
+        jump = $null; hop = 0.0
+        pokes = New-Object System.Collections.Generic.List[double]
+        pets = New-Object System.Collections.Generic.List[double]
+        ptr = $null; lastPtr = $null; lastMove = 0.0; idleSleep = 60.0 / $K; sleepLock = 0.0
+        bText = $null; bUntil = 0.0; bRect = $null
+        recent = New-Object System.Collections.Generic.List[string]
+        aiLine = $null; aiTask = $null; nextAi = 0.0; greeted = $false
+        food = $null; mouse = $null; feedPhase = 'go'; huntPhase = 'chase'; fedAt = 0.0; mice = 0; begUntil = 0.0; nextBeg = 0.0
+        primary = $primary; cushion = $false; brawl = $null; brawlX = 0.0; slapTarget = $null; pendingSlap = $false
+        muted = $false; coat = $coat; clock = 0.0; press = $null
+        last = 0.0; interval = 40; hitOn = $null; lastTop = 0.0; lastPos = $null
+    }
 }
+# Nhieu meo: moi con = 1 cua so + 1 hashtable trang thai. Cac ham ben duoi dung bien "meo hien tai"
+# ($S, $form, $bmp, $gfx, $CurCat): truoc khi chay ham cho mot con meo (tick, handler chuot/menu) phai goi SetCur.
+$Cats = New-Object System.Collections.ArrayList
+$CurCat = $null
+$House = $null; $HouseWPx = 0; $HouseHPx = 0
+$lastMenu = $null
+$tickWant = 40
+$S = NewState 0 $true                           # meo goc (co chat AI); cac meo them sau khong co
 # ---- cau hinh server thoai: nguoi dung nhap o hop thoai lan dau (luu %APPDATA%\desktop-cat\config.json);
 #      bien moi truong CAT_SERVER_URL / CAT_SERVER_TOKEN (neu dat) se ghi de va bo qua hop thoai.
 $cfgDir = Join-Path $env:APPDATA 'desktop-cat'
@@ -941,17 +1087,7 @@ $S.nextBeg = $sw.Elapsed.TotalSeconds + $BEG_FIRST / $K
 function FloorY { $a = Area $S.x $S.y; [double]($a.Y + $a.Height) }
 
 # ---------------------------------------------------------------- cua so
-$form = New-Object CatForm
-$form.FormBorderStyle = 'None'
-$form.ShowInTaskbar = $false
-$form.StartPosition = 'Manual'
-$form.TopMost = $true
 $WP = [int]($WIN_W * $SC); $HP = [int]($WIN_H * $SC)
-$form.Size = New-Object System.Drawing.Size $WP, $HP
-$form.Location = New-Object System.Drawing.Point -32000, -32000      # tranh nhay hinh truoc lan Present dau
-$bmp = New-Object System.Drawing.Bitmap $WP, $HP, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-$gfx = [System.Drawing.Graphics]::FromImage($bmp)
-$null = $form.Handle                                                  # tao handle som
 
 function WinOrigin { @([int]($S.x - $WP / 2), [int]($S.y - ($WIN_H - $FEET_PAD) * $SC)) }
 
@@ -1066,7 +1202,9 @@ function SettingsDialog([string]$url, [string]$token) {
 }
 # Mo hop thoai (lan dau chay, hoac tu menu). Thanh cong thi meo noi luon cau server vua tra.
 function OpenSettings {
+    $me = $CurCat
     $res = SettingsDialog $serverUrl $serverToken
+    if ($null -ne $me) { SetCur $me }                      # trong luc hop thoai mo, timer co the da doi meo hien tai
     if (-not $res) { return }
     $script:serverUrl = $res.url; $script:serverToken = $res.token
     $null = New-Item -ItemType Directory -Force -Path $cfgDir
@@ -1090,12 +1228,12 @@ function PollAi {
 # Khong con thoai ngau nhien: meo chi noi khi bi tuong tac hoac khi server gui cau ve.
 function MaybeSpeak([double]$now) {
     if ($S.bText -and $now -gt $S.bUntil) { HideBubble }
-    if ($serverUrl -and $null -eq $S.aiTask -and $now -ge $S.nextAi) {
+    if ($S.primary -and $serverUrl -and $null -eq $S.aiTask -and $now -ge $S.nextAi) {
         $S.nextAi = $now + (Rnd 840 960)                           # ~15 phut
         try { StartAi } catch { $S.aiTask = $null }
     }
     PollAi
-    if ($S.aiLine -and -not $S.muted -and -not $S.bText -and @('sleep', 'carry', 'fall', 'jump', 'startle') -notcontains $S.state) {
+    if ($S.aiLine -and -not $S.muted -and -not $S.bText -and @('sleep', 'carry', 'fall', 'jump', 'startle', 'inhome') -notcontains $S.state) {
         $line = $S.aiLine; $S.aiLine = $null
         Say $line (9.0 / [Math]::Sqrt($K))
     }
@@ -1110,6 +1248,7 @@ function MaybeSpeak([double]$now) {
 function Enter([string]$st, $dur = $null) {
     $S.state = $st; $S.t = 0.0; $S.dur = $dur
     if ($st -ne 'startle') { $S.hop = 0.0 }
+    if ($st -ne 'fall') { $S.pendingSlap = $false }
 }
 function Bounds {
     $wa = Area $S.x $S.y
@@ -1177,7 +1316,7 @@ function FinishEating {
     $S.food = $null
     $S.fedAt = EpochNow
     $S.begUntil = 0.0; $S.nextBeg = (Now) + $BEG_FIRST / $K
-    try { SaveCfgKey 'fed' $S.fedAt } catch { }
+    if ($S.primary) { try { SaveCfgKey 'fed' $S.fedAt } catch { } }
     Enter 'happy' (3.0 / [Math]::Sqrt($K))
 }
 function StartHunt {
@@ -1247,7 +1386,7 @@ function HuntStep([double]$dt, [double]$now, [double]$lo, [double]$hi) {
         if ($S.t -gt 2.4) {
             $S.mice = [int]$S.mice + 1
             BumpFullness $MOUSE_FOOD
-            try { SaveCfgKey 'mice' $S.mice; SaveCfgKey 'fed' $S.fedAt } catch { }
+            if ($S.primary) { try { SaveCfgKey 'mice' $S.mice; SaveCfgKey 'fed' $S.fedAt } catch { } }
             Enter 'happy' (2.5 / [Math]::Sqrt($K))
         }
     }
@@ -1273,7 +1412,9 @@ function Land {
     $S.vy = 0.0; $S.noLand = 0L
     $b = Bounds
     $S.x = [Math]::Max($b[0], [Math]::Min($b[1], $S.x))
+    $pend = $S.pendingSlap
     EnterSit 'sit' (Rnd 1.5 3)
+    if ($pend -and $null -eq $S.surf) { StartSlap }            # dang dinh di danh meo khac: xuong dat roi di (neu dap len cua so thi bo)
 }
 function DropOff {
     $S.noLand = $S.surf.Id; $S.surf = $null; $S.vy = 0.0
@@ -1316,7 +1457,7 @@ function Wake { EnterSit 'yawn' }
 function Update([double]$dt, [double]$now) {
     $S.t += $dt
     $st = $S.state
-    if ($st -eq 'carry') { return }
+    if ($st -eq 'carry' -or $st -eq 'inhome') { return }     # inhome: dang o trong nha (cua so an)
     if ($st -eq 'sleep') {                                       # chuot dong day -> thuc
         if ($now -gt $S.sleepLock -and ($now - $S.lastMove) -lt 0.6) { Wake }
         return
@@ -1331,6 +1472,18 @@ function Update([double]$dt, [double]$now) {
     }
     $b = Bounds; $lo = $b[0]; $hi = $b[1]
     switch ($st) {
+        'brawl' { BrawlStep $dt $lo $hi }
+        'home' {                                                 # dang di ve nha (nha o goc man hinh)
+            if ($null -eq $House -or $S.surf) { EnterSit }
+            else {
+                $goal = [Math]::Max($lo, [Math]::Min($hi, $House.x))
+                $dx = $goal - $S.x
+                if ([Math]::Abs($dx) -gt 8 * $SC -and $S.t -lt 60) {
+                    $S.dir = if ($dx -gt 0) { 1 } else { -1 }
+                    $S.x = [Math]::Max($lo, [Math]::Min($hi, $S.x + $S.dir * 120 * $SC * $dt))
+                } else { EnterHome }
+            }
+        }
         'starve' {
             if ((Fullness) -gt 0.0) { EnterSit }
             elseif ($now -ge $S.nextBeg) { $S.nextBeg = $now + (Rnd 3 5); Say (Pick $MEOWS) (2.2 / [Math]::Sqrt($K)) }
@@ -1387,6 +1540,8 @@ function Update([double]$dt, [double]$now) {
 function PoseName {
     switch ($S.state) {
         'chase' { 'walk' } 'walk' { 'walk' } 'sit' { $S.sit } 'happy' { 'happy' }
+        'home' { 'walk' }
+        'brawl' { if ($null -eq $S.brawl -or $S.brawl.phase -eq 'go') { 'walk' } else { 'scratch' } }
         'feed' { if ($S.feedPhase -eq 'go') { 'walk' } else { 'lick' } }
         'hunt' { if ($S.huntPhase -eq 'chase') { 'walk' } elseif ($S.huntPhase -eq 'pounce') { 'jump' } else { 'lick' } }
         default { $S.state }
@@ -1428,6 +1583,10 @@ function Render {
         $py = [Math]::Max(-1, [Math]::Min(1, ($S.ptr.Y - ($S.y - 60 * $CAT_SCALE * $SC)) / (300.0 * $SC)))
     }
     $prog = 0.0
+    if ($pose -eq 'scratch') {                                   # cao lien tuc; hai meo lech pha
+        $lead = ($null -ne $S.brawl -and [object]::ReferenceEquals($S.brawl.a, $CurCat))
+        $prog = ($S.clock * 3.0 + $(if ($lead) { 0.0 } else { 0.5 })) % 1.0
+    }
     if ($pose -eq 'yawn') { $prog = [Math]::Min(1.0, $S.t / [Math]::Max([double]$S.dur, 0.01)) }
     $bt = $null; $bx = 0; $by = 0; $bw = 0; $bh = 0
     if ($S.bText -and $S.bRect) { $bt = $S.bText; $bx = $S.bRect[0]; $by = $S.bRect[1]; $bw = $S.bRect[2]; $bh = $S.bRect[3] }
@@ -1455,7 +1614,7 @@ function Render {
         $thy = $WIN_H - $FEET_PAD - $S.hop - $off * $CAT_SCALE - 14
     }
     [Art]::Paint($gfx, [single]$SC, $pose, $S.clock, $S.coat, $S.dir, [single]$px, [single]$py, $prog, $S.hop, $bt,
-        [single]$bx, [single]$by, [single]$bw, [single]$bh,
+        [single]$bx, [single]$by, [single]$bw, [single]$bh, [bool]$S.cushion,
         [single]$fishX, [single]$fishY, [single]$fishBite, [single]$mx, [single]$my, [int]$mdir, [bool]$mrun,
         [bool]$th, [single]$thx, [single]$thy)
     $o = WinOrigin
@@ -1463,6 +1622,10 @@ function Render {
 }
 
 # ---------------------------------------------------------------- chuot / menu
+function SetCur($c) {
+    $script:CurCat = $c; $script:S = $c.S; $script:form = $c.form; $script:bmp = $c.bmp; $script:gfx = $c.gfx
+}
+
 function PollPointer([double]$now) {
     $p = [System.Windows.Forms.Cursor]::Position
     if ($null -eq $S.lastPtr -or [Math]::Abs($p.X - $S.lastPtr.X) + [Math]::Abs($p.Y - $S.lastPtr.Y) -gt 3) { $S.lastMove = $now; $S.lastPtr = $p }
@@ -1476,19 +1639,228 @@ function Poke {
     Enter 'startle' 0.9
 }
 
-$form.Add_MouseDown({
+# ---------------------------------------------------------------- nhieu meo: mau, danh nhau, nha
+function Slappable($c) {
+    ($null -eq $c.S.surf) -and (@('carry', 'fall', 'jump', 'inhome') -notcontains $c.S.state)
+}
+function CoatTaken([int]$coat) {                                # mau nay da co meo KHAC (khong phai meo hien tai) dung chua
+    foreach ($c in $Cats) {
+        if (-not [object]::ReferenceEquals($c, $CurCat) -and $c.S.coat -eq $coat) { return $true }
+    }
+    return $false
+}
+function SetCoat([int]$idx) {
+    if (CoatTaken $idx) { return }                              # cac meo khong duoc trung mau
+    $S.coat = $idx
+}
+
+# Danh nhau: ai bi danh cung lao vao cao nhau. $other = meo bi danh (hashtable meo)
+function MenuSlap($tgt) {
+    if ([object]::ReferenceEquals($tgt, $CurCat) -or $tgt.dead -or -not (Slappable $tgt) -or @('carry', 'jump') -contains $S.state) { return }
+    $S.slapTarget = $tgt
+    if ($S.surf -or $S.state -eq 'fall') {
+        $S.pendingSlap = $true                                  # dang tren cua so / dang roi: xuong dat roi di
+        if ($S.surf) { DropOff }
+        return
+    }
+    StartSlap
+}
+function StartSlap {
+    $tgt = $S.slapTarget
+    if ($null -eq $tgt -or $tgt.dead -or -not (Slappable $tgt)) { return }
+    StartBrawl $tgt
+}
+function StartBrawl($other) {
+    $me = $CurCat
+    $gap = (70 * $CAT_SCALE + 10) * $SC
+    $mid = ($me.S.x + $other.S.x) / 2
+    $shared = @{ phase = 'go'; t = 0.0; a = $me; b = $other }
+    if ($me.S.x -le $other.S.x) { $me.S.brawlX = $mid - $gap / 2; $other.S.brawlX = $mid + $gap / 2 }
+    else { $other.S.brawlX = $mid - $gap / 2; $me.S.brawlX = $mid + $gap / 2 }
+    foreach ($c in @($me, $other)) {
+        SetCur $c
+        $S.brawl = $shared; $S.lastMove = Now
+        Enter 'brawl'
+    }
+    SetCur $me
+    Say 'Grừ!' (1.8 / [Math]::Sqrt($K))
+    SetCur $other
+    Say 'Meo meo!' (1.8 / [Math]::Sqrt($K))
+    SetCur $me
+}
+function BrawlStep([double]$dt, [double]$lo, [double]$hi) {
+    $me = $CurCat
+    $b = $S.brawl
+    $lead = $false; $mate = $null
+    if ($null -ne $b) {
+        if ([object]::ReferenceEquals($b.a, $me)) { $lead = $true; $mate = $b.b } else { $mate = $b.a }
+    }
+    if ($null -eq $b -or $mate.dead -or $mate.S.state -ne 'brawl' -or -not [object]::ReferenceEquals($mate.S.brawl, $b)) {
+        $S.brawl = $null; EnterSit; return                     # ban dong hanh bi keo / choc / an: dung
+    }
+    if ($lead) { $b.t += $dt }                                  # chi meo khoi xuong tinh gio
+    if ($b.phase -eq 'go') {
+        $dx = $S.brawlX - $S.x
+        if ([Math]::Abs($dx) -gt 6 * $SC) {
+            $S.dir = if ($dx -gt 0) { 1 } else { -1 }
+            $S.x = [Math]::Max($lo, [Math]::Min($hi, $S.x + $S.dir * 170 * $SC * $dt))
+        }
+        if ($lead) {
+            if ([Math]::Abs($me.S.brawlX - $me.S.x) -le 6 * $SC -and [Math]::Abs($mate.S.brawlX - $mate.S.x) -le 6 * $SC) {
+                $b.phase = 'fight'; $b.t = 0.0
+            } elseif ($b.t -gt 12) {                            # khong toi duoc nhau (ket mep man hinh): bo
+                foreach ($c in @($me, $mate)) { SetCur $c; $S.brawl = $null; EnterSit }
+                SetCur $me
+            }
+        }
+    } else {
+        $S.dir = if ($mate.S.x -gt $S.x) { 1 } else { -1 }
+        $S.x = $S.brawlX + [Math]::Sin($S.t * 38) * 2.5 * $SC     # rung lac khi danh
+        $ph = if ($lead) { 0.0 } else { 1.6 }
+        $S.hop = [Math]::Abs([Math]::Sin($S.t * 13 + $ph)) * 5
+        if ($lead -and $b.t -gt 3.4 / [Math]::Sqrt($K)) {
+            foreach ($c in @($me, $mate)) {                     # danh xong: ai ve cho nay liem long
+                SetCur $c; $S.brawl = $null; $S.x = $S.brawlX; EnterSit 'lick' (Rnd 3 5)
+            }
+            SetCur $me
+        }
+    }
+}
+
+# ---- nha meo: cua so rieng o goc duoi-phai man hinh; meo "Ve nha" thi vao trong (cua so meo an)
+function HouseMetrics {
+    $script:HouseWPx = [int]([Art]::HouseW * $CAT_SCALE * $SC) + [int](4 * $SC)
+    $script:HouseHPx = [int]([Art]::HouseH * $CAT_SCALE * $SC) + [int](4 * $SC)
+}
+function HouseLayout {
+    $p0 = $Cats[0].S
+    $a = Area $p0.x $p0.y
+    $House.ox = [int]($a.X + $a.Width - $HouseWPx - 6 * $SC)
+    $House.oy = [int]($a.Y + $a.Height - $HouseHPx + 4 * $SC)
+    $House.x = [double]($House.ox + $HouseWPx / 2)
+}
+function AddHouse {
+    if ($null -ne $House -or $Cats.Count -eq 0) { return }
+    HouseMetrics
+    $f = New-Object CatForm
+    $f.FormBorderStyle = 'None'
+    $f.ShowInTaskbar = $false
+    $f.StartPosition = 'Manual'
+    $f.TopMost = $true
+    $f.Size = New-Object System.Drawing.Size $HouseWPx, $HouseHPx
+    $f.Location = New-Object System.Drawing.Point -32000, -32000
+    $hb = New-Object System.Drawing.Bitmap $HouseWPx, $HouseHPx, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $hg = [System.Drawing.Graphics]::FromImage($hb)
+    $null = $f.Handle
+    $script:House = @{ form = $f; bmp = $hb; gfx = $hg; x = 0.0; ox = 0; oy = 0; lastDraw = 0.0; lastTop = 0.0; dirty = $true
+        residents = New-Object System.Collections.ArrayList }
+    $f.Add_MouseDown($onHouseDown)
+    HouseLayout
+    $f.Show()
+}
+function HouseResize {
+    HouseMetrics
+    $House.gfx.Dispose(); $House.bmp.Dispose()
+    $House.bmp = New-Object System.Drawing.Bitmap $HouseWPx, $HouseHPx, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $House.gfx = [System.Drawing.Graphics]::FromImage($House.bmp)
+    $House.form.Size = New-Object System.Drawing.Size $HouseWPx, $HouseHPx
+    HouseLayout
+    $House.dirty = $true
+}
+function TickHouse([double]$now) {
+    if ($House.dirty -or ($House.residents.Count -gt 0 -and ($now - $House.lastDraw) -gt 0.14)) {
+        $House.dirty = $false; $House.lastDraw = $now
+        $coats = [int[]]@($House.residents | ForEach-Object { [int]$_.S.coat })
+        [Art]::PaintHouse($House.gfx, [single]$SC, $coats, [double]$now)
+        [Native]::Present($House.form.Handle, $House.bmp, $House.ox, $House.oy)
+    }
+    if (($now - $House.lastTop) -gt 5) { $House.lastTop = $now; [Native]::KeepOnTop($House.form.Handle) }
+}
+function HideHouse {
+    if ($null -eq $House) { return }
+    foreach ($c in @($House.residents)) { LeaveHome $c }       # tha meo ra truoc
+    $h = $House
+    $script:House = $null
+    $h.form.Close(); $h.gfx.Dispose(); $h.bmp.Dispose()
+}
+function GoHome {
+    if ($null -eq $House -or -not (Slappable $CurCat)) { return }
+    $S.lastMove = Now
+    $S.dir = if ($House.x -ge $S.x) { 1 } else { -1 }
+    Enter 'home'
+}
+function EnterHome {                                            # vao nha: an cua so meo; nha ve meo ngoi trong cua
+    Enter 'inhome'
+    HideBubble
+    $form.Hide()
+    if ($null -ne $House -and -not $House.residents.Contains($CurCat)) {
+        $null = $House.residents.Add($CurCat)
+        $House.dirty = $true
+    }
+}
+function LeaveHome($c) {                                        # di choi: hien lai ben canh nha
+    SetCur $c
+    if ($S.state -ne 'inhome') { return }
+    if ($null -ne $House) { $House.residents.Remove($c); $House.dirty = $true }
+    $wa = Area $S.x $S.y
+    $x = if ($null -ne $House) { $House.x - $HouseWPx / 2 - 40 * $CAT_SCALE * $SC } else { $S.x }
+    $S.x = [Math]::Max($wa.X + $MARGIN * $SC, [Math]::Min($wa.X + $wa.Width - $MARGIN * $SC, $x))
+    $S.y = FloorY
+    $S.hitOn = $null
+    $form.Show()
+    $S.lastMove = Now
+    Enter 'happy' (2.0 / [Math]::Sqrt($K))
+}
+
+function AddCat {
+    $base = $CurCat
+    $free = @()
+    for ($i = 0; $i -lt $CoatNames.Count; $i++) {
+        $used = $false
+        foreach ($c in $Cats) { if ($c.S.coat -eq $i) { $used = $true } }
+        if (-not $used) { $free += $i }
+    }
+    if ($free.Count -eq 0) { return }                           # het mau: khong them
+    $st = NewState ([int]$free[0]) $false
+    $wa = Area $base.S.x $base.S.y
+    $sgn = if ($rng.NextDouble() -lt 0.5) { -1 } else { 1 }
+    $x = $base.S.x + $sgn * (RndRaw 110 180) * $SC
+    $st.x = [Math]::Max($wa.X + $MARGIN * $SC, [Math]::Min($wa.X + $wa.Width - $MARGIN * $SC, $x))
+    $st.y = [double]($wa.Y + $wa.Height)
+    $now = Now
+    $st.last = $now; $st.lastMove = $now; $st.fedAt = EpochNow; $st.nextBeg = $now + $BEG_FIRST / $K
+    $cat = NewCat $st
+    $null = $Cats.Add($cat)
+    SetCur $cat
+    Enter 'sit' 1.5
+    $cat.form.Show()
+    SetCur $base
+}
+function HideCat($c) {                                          # an meo phu (meo goc khong an duoc)
+    if ($c.S.primary -or $c.dead) { return }
+    $c.dead = $true
+    $Cats.Remove($c)
+    $c.form.Close(); $c.gfx.Dispose(); $c.bmp.Dispose()
+    if ([object]::ReferenceEquals($CurCat, $c)) { SetCur $Cats[0] }
+}
+
+# ---------------------------------------------------------------- cua so meo + su kien chuot
+# Handler la scriptblock cap script (khong tao trong ham) de chay duoc sau nay; meo duoc xac dinh qua $sender.Tag.
+$onDown = {
     param($sender, $e)
+    SetCur $sender.Tag
     if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
-        $menu.Show([System.Windows.Forms.Cursor]::Position)
+        ShowCatMenu
     } elseif ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
         # bam vao bong bong -> tat bong bong
         if ($S.bRect -and $e.Y / $SC -lt $CAT_TOP) { HideBubble; return }
         $c = [System.Windows.Forms.Cursor]::Position
         $S.press = @{ rx = $c.X; ry = $c.Y; cx = $S.x; cy = $S.y; moved = $false }
     }
-})
-$form.Add_MouseMove({
+}
+$onMove = {
     param($sender, $e)
+    SetCur $sender.Tag
     $c = [System.Windows.Forms.Cursor]::Position
     if ($S.press) {
         $p = $S.press
@@ -1509,89 +1881,197 @@ $form.Add_MouseMove({
         $S.pets.Clear()
         Enter 'happy' (3.5 / [Math]::Sqrt($K))
     }
-})
-$form.Add_MouseUp({
+}
+$onUp = {
     param($sender, $e)
+    SetCur $sender.Tag
     $p = $S.press; $S.press = $null
     if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Left -or $null -eq $p) { return }
     if ($p.moved) {                                              # tha ra -> roi
         RefreshSurfaces (Now); $S.vy = 0.0; Enter 'fall'
     } else { Poke }
-})
+}
+function NewCat($state) {
+    $f = New-Object CatForm
+    $f.FormBorderStyle = 'None'
+    $f.ShowInTaskbar = $false
+    $f.StartPosition = 'Manual'
+    $f.TopMost = $true
+    $f.Size = New-Object System.Drawing.Size $WP, $HP
+    $f.Location = New-Object System.Drawing.Point -32000, -32000      # tranh nhay hinh truoc lan Present dau
+    $b = New-Object System.Drawing.Bitmap $WP, $HP, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($b)
+    $null = $f.Handle                                                 # tao handle som
+    $cat = @{ S = $state; form = $f; bmp = $b; gfx = $g; dead = $false }
+    $f.Tag = $cat
+    $f.Add_MouseDown($onDown); $f.Add_MouseMove($onMove); $f.Add_MouseUp($onUp)
+    $cat
+}
 
-# Doi kich thuoc: cap nhat bien, dau tick trong menu, ghi vao config (giu nguyen url/token da luu), dat lai bong bong
+# Doi kich thuoc (dung chung cho moi meo va nha): ghi vao config, dat lai bong bong / nha
 function SaveSize { SaveCfgKey 'size' $sizeKey }
 function ApplySize([string]$key) {
     SetCatSize $key
-    foreach ($mi in $miSize.DropDownItems) { $mi.Checked = ($mi.Tag -eq $sizeKey) }
-    SaveSize
-    if ($S.bText) { LayoutBubble }
+    try { SaveSize } catch { }
+    $prev = $CurCat
+    foreach ($c in @($Cats)) { if (-not $c.dead) { SetCur $c; if ($S.bText) { LayoutBubble } } }
+    if ($null -ne $prev) { SetCur $prev }
+    if ($null -ne $House) { HouseResize }
 }
 
-$menu = New-Object System.Windows.Forms.ContextMenuStrip
-$miStat = $menu.Items.Add('Độ no'); $miStat.Enabled = $false
-$miFeed = $menu.Items.Add('Cho ăn')
-$miMouse = $menu.Items.Add('Thả chuột')
-$miSleep = $menu.Items.Add('Cho ngủ')
-$miMute = $menu.Items.Add('Im đi')
-$miSettings = $menu.Items.Add('Cài đặt server...')
-$miColor = New-Object System.Windows.Forms.ToolStripMenuItem 'Đổi màu lông'
-for ($ci = 0; $ci -lt 4; $ci++) {
-    $it = $miColor.DropDownItems.Add($CoatNames[$ci])
-    $it.Tag = $ci
-    $it.Add_Click({ param($s2, $e2) $S.coat = [int]$s2.Tag })
+# ---------------------------------------------------------------- menu (dung lai moi lan mo: theo mau, nha, meo khac...)
+function AddItem($parent, [string]$text, $handler, $cat, $arg = $null, [bool]$enabled = $true) {
+    $it = New-Object System.Windows.Forms.ToolStripMenuItem $text
+    $it.Tag = @{ cat = $cat; arg = $arg }
+    $it.Enabled = $enabled
+    if ($null -ne $handler) { $it.Add_Click($handler) }
+    if ($parent -is [System.Windows.Forms.ToolStripMenuItem]) { $null = $parent.DropDownItems.Add($it) }
+    else { $null = $parent.Items.Add($it) }
+    $it
 }
-$null = $menu.Items.Add($miColor)
-$miSize = New-Object System.Windows.Forms.ToolStripMenuItem 'Kích thước'
-for ($zi = 0; $zi -lt 3; $zi++) {
-    $it = $miSize.DropDownItems.Add($SizeNames[$zi])
-    $it.Tag = $SizeKeys[$zi]
-    $it.Checked = ($SizeKeys[$zi] -eq $sizeKey)
-    $it.Add_Click({ param($s2, $e2) ApplySize ([string]$s2.Tag) })
-}
-$null = $menu.Items.Add($miSize)
-$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
-$miQuit = $menu.Items.Add('Thoát')
-$menu.Add_Opening({ $miStat.Text = ('Độ no: {0}% · Đã bắt {1} chuột' -f [int][Math]::Round((Fullness) * 100), $S.mice) })
-$miFeed.Add_Click({ MenuFeed })
-$miMouse.Add_Click({ MenuMouse })
-$miSleep.Add_Click({
+$onFeed = { param($s2, $e2) SetCur $s2.Tag.cat; MenuFeed }
+$onMouse = { param($s2, $e2) SetCur $s2.Tag.cat; MenuMouse }
+$onFight = { param($s2, $e2) SetCur $s2.Tag.cat; MenuSlap $s2.Tag.arg }
+$onGoHome = { param($s2, $e2) SetCur $s2.Tag.cat; GoHome }
+$onSleep = {
+    param($s2, $e2)
+    SetCur $s2.Tag.cat
     if ($S.surf) { return }
     Enter 'sleep'; $S.sleepLock = (Now) + 15.0 / $K          # bo qua chuot mot luc
-})
-$miMute.Add_Click({
+}
+$onCushion = { param($s2, $e2) SetCur $s2.Tag.cat; $S.cushion = -not $S.cushion }
+$onMute = {
+    param($s2, $e2)
+    SetCur $s2.Tag.cat
     $S.muted = -not $S.muted
-    if ($S.muted) { $miMute.Text = 'Nói đi'; HideBubble } else { $miMute.Text = 'Im đi' }
-})
-$miSettings.Add_Click({ OpenSettings })
-$miQuit.Add_Click({ $form.Close() })
+    if ($S.muted) { HideBubble }
+}
+$onSettings = { param($s2, $e2) SetCur $s2.Tag.cat; OpenSettings }
+$onCoat = { param($s2, $e2) SetCur $s2.Tag.cat; SetCoat ([int]$s2.Tag.arg) }
+$onSize = { param($s2, $e2) ApplySize ([string]$s2.Tag.arg) }
+$onAddCat = { param($s2, $e2) SetCur $s2.Tag.cat; AddCat }
+$onAddHouse = { param($s2, $e2) AddHouse }
+$onQuit = { param($s2, $e2) $Cats[0].form.Close() }
+$onHideCat = { param($s2, $e2) HideCat $s2.Tag.cat }
+$onLeave = { param($s2, $e2) LeaveHome $s2.Tag.arg }
+$onLeaveAll = { param($s2, $e2) foreach ($c in @($House.residents)) { LeaveHome $c } }
+$onHideHouse = { param($s2, $e2) HideHouse }
+
+function ShowCatMenu {
+    $cat = $CurCat
+    if ($null -ne $script:lastMenu) { try { $script:lastMenu.Dispose() } catch { } }
+    $m = New-Object System.Windows.Forms.ContextMenuStrip
+    $script:lastMenu = $m
+    $null = AddItem $m ('Độ no: {0}% · Đã bắt {1} chuột' -f [int][Math]::Round((Fullness) * 100), $S.mice) $null $cat $null $false
+    $null = AddItem $m 'Cho ăn' $onFeed $cat
+    $null = AddItem $m 'Thả chuột' $onMouse $cat
+    foreach ($o in @($Cats)) {                                  # moi meo khac dang co: mot muc "Danh meo ..."
+        if (-not [object]::ReferenceEquals($o, $cat)) {
+            $null = AddItem $m ('Đánh mèo ' + $CoatNames[$o.S.coat].ToLower()) $onFight $cat $o (Slappable $o)
+        }
+    }
+    if ($null -ne $House) { $null = AddItem $m 'Về nhà' $onGoHome $cat $null (Slappable $cat) }
+    $null = AddItem $m 'Cho ngủ' $onSleep $cat
+    $null = AddItem $m $(if ($S.cushion) { 'Bỏ đệm' } else { 'Thêm đệm' }) $onCushion $cat
+    $null = AddItem $m $(if ($S.muted) { 'Nói đi' } else { 'Im đi' }) $onMute $cat
+    if ($S.primary) { $null = AddItem $m 'Cài đặt server...' $onSettings $cat }    # chi meo goc co chat AI
+    $miColor = New-Object System.Windows.Forms.ToolStripMenuItem 'Đổi màu lông'
+    for ($ci = 0; $ci -lt $CoatNames.Count; $ci++) {
+        $label = $CoatNames[$ci]
+        if ($ci -eq $S.coat) { $label = $label + ' ✓' }
+        $null = AddItem $miColor $label $onCoat $cat $ci (-not (CoatTaken $ci))
+    }
+    $null = $m.Items.Add($miColor)
+    $miSize = New-Object System.Windows.Forms.ToolStripMenuItem 'Kích thước'
+    for ($zi = 0; $zi -lt 3; $zi++) {
+        $zit = AddItem $miSize ($SizeNames[$zi]) $onSize $cat ($SizeKeys[$zi])
+        $zit.Checked = ($SizeKeys[$zi] -eq $sizeKey)
+    }
+    $null = $m.Items.Add($miSize)
+    $null = $m.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+    $free = $CoatNames.Count - $Cats.Count
+    $null = AddItem $m $(if ($free -gt 0) { 'Thêm mèo' } else { 'Thêm mèo (đã hết màu)' }) $onAddCat $cat $null ($free -gt 0)
+    if ($null -eq $House) { $null = AddItem $m 'Thêm nhà cho mèo' $onAddHouse $cat }
+    $null = $m.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+    if ($S.primary) { $null = AddItem $m 'Thoát' $onQuit $cat }
+    else { $null = AddItem $m 'Ẩn mèo này' $onHideCat $cat }
+    $m.Show([System.Windows.Forms.Cursor]::Position)
+}
+
+$onHouseDown = {
+    param($sender, $e)
+    if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Right -or $null -eq $House) { return }
+    if ($null -ne $script:lastMenu) { try { $script:lastMenu.Dispose() } catch { } }
+    $m = New-Object System.Windows.Forms.ContextMenuStrip
+    $script:lastMenu = $m
+    foreach ($c in @($House.residents)) {
+        $null = AddItem $m ('Cho mèo ' + $CoatNames[$c.S.coat].ToLower() + ' đi chơi') $onLeave $null $c
+    }
+    if ($House.residents.Count -gt 1) { $null = AddItem $m 'Cho tất cả đi chơi' $onLeaveAll $null }
+    if ($House.residents.Count -gt 0) { $null = $m.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) }
+    $null = AddItem $m 'Ẩn nhà' $onHideHouse $null
+    $m.Show([System.Windows.Forms.Cursor]::Position)
+}
 
 # ---------------------------------------------------------------- vong lap
+# Chay cho tung meo (sau SetCur). Ghi chu ky tick mong muon vao $tickWant (khong tra gia tri: ham PowerShell
+# se nuot moi dong xuat ra thanh gia tri tra ve).
+function TickCat($c, [double]$now) {
+    SetCur $c
+    $dt = [Math]::Min($now - $S.last, 0.1); $S.last = $now
+    if ($S.state -eq 'sleep') { $S.clock = $now % 1000 } else { $S.clock += $dt }
+    PollPointer $now
+    Update $dt $now
+    MaybeSpeak $now
+    $script:tickWant = 40
+    if ($c.dead) { return }
+    if ($S.state -eq 'inhome') { $script:tickWant = 500; return }   # o trong nha: cua so an, khong ve
+    if ($S.bText) { LayoutBubble }
+    Render
+    if (($now - $S.lastTop) -gt 5) { $S.lastTop = $now; [Native]::KeepOnTop($form.Handle) }
+    # ngu: tam dung animation (2 fps); ngoi: 15 fps; di chuyen: 25 fps
+    $script:tickWant = if ($S.state -eq 'sleep') { 500 } elseif ($S.state -eq 'sit' -or $S.state -eq 'happy') { 66 } else { 40 }
+}
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 40
 $timer.Add_Tick({
-    try {
-        $now = Now
-        $dt = [Math]::Min($now - $S.last, 0.1); $S.last = $now
-        if ($S.state -eq 'sleep') { $S.clock = $now % 1000 } else { $S.clock += $dt }
-        PollPointer $now
-        Update $dt $now
-        MaybeSpeak $now
-        if ($S.bText) { LayoutBubble }
-        Render
-        if (($now - $S.lastTop) -gt 5) { $S.lastTop = $now; [Native]::KeepOnTop($form.Handle) }
-        # ngu: tam dung animation (2 fps); ngoi: 15 fps; di chuyen: 25 fps
-        $want = if ($S.state -eq 'sleep') { 500 } elseif ($S.state -eq 'sit' -or $S.state -eq 'happy') { 66 } else { 40 }
-        if ($want -ne $timer.Interval) { $timer.Interval = $want }
-    } catch {
-        Add-Content -Path $errLog -Value ("{0} {1}" -f (Get-Date), $_.Exception.ToString())
+    $now = Now
+    $want = 500
+    foreach ($c in @($Cats)) {
+        if ($c.dead) { continue }
+        try {
+            TickCat $c $now
+            if ($tickWant -lt $want) { $want = $tickWant }
+        } catch {
+            Add-Content -Path $errLog -Value ("{0} {1}" -f (Get-Date), $_.Exception.ToString())
+        }
     }
+    if ($null -ne $House) {
+        try {
+            TickHouse $now
+            if ($House.residents.Count -gt 0 -and $want -gt 66) { $want = 66 }
+        } catch {
+            Add-Content -Path $errLog -Value ("{0} {1}" -f (Get-Date), $_.Exception.ToString())
+        }
+    }
+    if ($want -ne $timer.Interval) { $timer.Interval = $want }
 })
 $hitTimer = New-Object System.Windows.Forms.Timer
 $hitTimer.Interval = 50
-$hitTimer.Add_Tick({ try { UpdateClickThrough } catch { } })
+$hitTimer.Add_Tick({
+    foreach ($c in @($Cats)) {
+        if ($c.dead -or $c.S.state -eq 'inhome') { continue }
+        try { SetCur $c; UpdateClickThrough } catch { }
+    }
+})
 
-$form.Add_Shown({
+# ---------------------------------------------------------------- khoi dong: tao meo goc
+$primaryCat = NewCat $S
+$null = $Cats.Add($primaryCat)
+SetCur $primaryCat
+$primaryCat.form.Add_Shown({
+    param($sender, $e)
+    SetCur $sender.Tag
     $now = Now
     $S.last = $now; $S.lastMove = $now
     $S.nextAi = $now + 3.0                                        # goi server ngay khi mo (sau 3 giay), roi ~15 phut/lan
@@ -1601,6 +2081,6 @@ $form.Add_Shown({
     $timer.Start(); $hitTimer.Start()
     if ($needSetup) { OpenSettings }                              # chua co token: hoi ngay khi mo
 })
-$form.Add_FormClosed({ $timer.Stop(); $hitTimer.Stop() })
+$primaryCat.form.Add_FormClosed({ $timer.Stop(); $hitTimer.Stop() })
 
-[System.Windows.Forms.Application]::Run($form)
+[System.Windows.Forms.Application]::Run($primaryCat.form)
